@@ -1,0 +1,15 @@
+# Build output
+build/
+build_*/
+_CPack_Packages/
+*.deb
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.tar.Z
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

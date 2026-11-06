@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-eop">
+    <comment>Everyone Piano score</comment>
+    <comment xml:lang="zh_CN">Everyone Piano 曲谱</comment>
+    <glob pattern="*.eop"/>
+    <magic priority="50">
+      <match value="EveryonePiano" type="string" offset="0"/>
+    </magic>
+    <icon name="everyonepiano-linux"/>
+  </mime-type>
+</mime-info>

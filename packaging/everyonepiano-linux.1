@@ -1,0 +1,53 @@
+.TH EVERYONEPIANO-LINUX 1 "November 2026" "everyonepiano-linux 1.0.0" "User Commands"
+.SH NAME
+everyonepiano-linux \- play, learn and export Everyone Piano .eop scores
+.SH SYNOPSIS
+.B everyonepiano-linux
+.RI [ score.eop ]
+.SH DESCRIPTION
+.B everyonepiano-linux
+is a native Linux application for Everyone Piano
+.RB ( .eop )
+scores.  It parses the original v200, v201 and v301 containers, plays them
+with a built-in polyphonic piano synthesizer, and shows the score as falling
+notes, a musical staff, an 88-key piano and the original computer-keyboard
+overlay.
+.PP
+The application can also be played live from the computer keyboard or with
+the mouse, record a performance back to a
+.B .eop
+file, and export Standard MIDI or Wave audio.
+.SH OPTIONS
+.TP
+.B \-\-help
+Show a summary of options.
+.TP
+.B \-\-version
+Show the application version.
+.SH KEYBOARD
+Lower octave:
+.BR "Z S X D C V G B H N J M , L . ; /" .
+.br
+Upper octave:
+.BR "Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ = ]" .
+.PP
+.B F5
+play or pause,
+.B F6
+stop,
+.B F7
+record.
+.B Left/Right
+seek five seconds and
+.B Up/Down
+change the volume.
+.SH FILES
+.TP
+.I ~/.config/EveryonePiano/everyonepiano-linux.conf
+Saved preferences and the recent-file list.
+.SH SEE ALSO
+.BR aplay (1),
+.BR timidity (1)
+.SH AUTHOR
+EveryonePiano Linux is an independent, clean-room reimplementation.  It is
+not affiliated with the authors of Everyone Piano.

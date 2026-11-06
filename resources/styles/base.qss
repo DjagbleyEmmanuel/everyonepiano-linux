@@ -1,0 +1,426 @@
+/* EveryonePiano Linux - base theme.
+   @TOKEN@ placeholders are substituted by Theme::styleSheet(). */
+
+* {
+    font-family: "Noto Sans", "DejaVu Sans", "Liberation Sans", sans-serif;
+    font-size: 12px;
+    outline: none;
+}
+
+QMainWindow, QWidget#Central {
+    background: @BG0@;
+    color: @TEXT@;
+}
+
+QMenuBar {
+    background: @BG1@;
+    color: @TEXT@;
+    border-bottom: 1px solid @BORDER@;
+    padding: 2px 4px;
+}
+
+QMenuBar::item {
+    padding: 4px 10px;
+    background: transparent;
+    border-radius: 4px;
+}
+
+QMenuBar::item:selected {
+    background: @BG2@;
+}
+
+QMenu {
+    background: @BG1@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 5px;
+}
+
+QMenu::item {
+    padding: 6px 28px 6px 22px;
+    border-radius: 5px;
+}
+
+QMenu::item:selected {
+    background: @ACCENT@;
+    color: @ACCENT_TEXT@;
+}
+
+QMenu::item:disabled {
+    color: @MUTED@;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: @BORDER@;
+    margin: 5px 8px;
+}
+
+QStatusBar {
+    background: @BG1@;
+    color: @MUTED@;
+    border-top: 1px solid @BORDER@;
+}
+
+QStatusBar::item {
+    border: none;
+}
+
+QToolTip {
+    background: @BG2@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    padding: 4px 6px;
+    border-radius: 4px;
+}
+
+QPushButton {
+    background: @BG2@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 6px;
+    padding: 5px 10px;
+    min-height: 18px;
+}
+
+QPushButton:hover {
+    background: @HOVER@;
+}
+
+QPushButton:pressed {
+    background: @BG0@;
+}
+
+QPushButton:disabled {
+    color: @MUTED@;
+    background: @PANEL@;
+}
+
+QPushButton:checked {
+    background: @ACCENT@;
+    color: @ACCENT_TEXT@;
+    border-color: @ACCENT@;
+}
+
+QPushButton#PlayButton {
+    background: @ACCENT@;
+    color: @ACCENT_TEXT@;
+    border: none;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 7px 12px;
+}
+
+QPushButton#PlayButton:hover {
+    background: @ACCENT_HOVER@;
+}
+
+QPushButton#StopButton {
+    background: @BG2@;
+    color: @TEXT@;
+    font-weight: 600;
+    padding: 7px 12px;
+}
+
+QPushButton#RecButton {
+    background: @BG2@;
+    color: @TEXT@;
+    font-weight: 600;
+    padding: 7px 12px;
+}
+
+QPushButton#RecButton[recording="true"] {
+    background: #ef4444;
+    color: #ffffff;
+    border-color: #ef4444;
+}
+
+QPushButton#StepButton {
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 5px;
+}
+
+QPushButton#HandButton {
+    min-width: 26px;
+    max-width: 26px;
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0;
+    font-weight: 700;
+    border-radius: 5px;
+}
+
+QPushButton#SustainButton {
+    min-width: 52px;
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0 8px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+QLabel {
+    color: @TEXT@;
+    background: transparent;
+}
+
+QLabel#PanelLabel {
+    color: @MUTED@;
+    font-size: 11px;
+    letter-spacing: 0.4px;
+}
+
+QLabel#ValueLabel {
+    background: @BG0@;
+    border: 1px solid @BORDER@;
+    border-radius: 5px;
+    padding: 2px 8px;
+    min-width: 54px;
+    max-height: 22px;
+    font-family: "DejaVu Sans Mono", monospace;
+    font-weight: 600;
+    color: @TEXT@;
+}
+
+QLabel#SongTitle {
+    font-size: 16px;
+    font-weight: 700;
+    color: @TEXT@;
+}
+
+QLabel#SongAuthor {
+    font-size: 11px;
+    color: @MUTED@;
+}
+
+QLabel#SongMeta {
+    font-size: 11px;
+    color: @MUTED@;
+}
+
+QLabel#TimeLabel {
+    font-family: "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+    color: @TEXT@;
+}
+
+QWidget#TopPanel, QWidget#BottomPanel {
+    background: @BG0@;
+}
+
+QWidget#ControlPanel, QWidget#InfoPanel {
+    background: @PANEL@;
+    border: 1px solid @BORDER@;
+    border-radius: 10px;
+}
+
+QSlider::groove:horizontal {
+    height: 5px;
+    background: @BG0@;
+    border-radius: 3px;
+}
+
+QSlider::sub-page:horizontal {
+    background: @ACCENT@;
+    border-radius: 3px;
+}
+
+QSlider::handle:horizontal {
+    width: 13px;
+    height: 13px;
+    margin: -5px 0;
+    border-radius: 7px;
+    background: @TEXT@;
+    border: 2px solid @BG0@;
+}
+
+QSlider::handle:horizontal:hover {
+    background: @ACCENT@;
+}
+
+QSlider#VolumeSlider::sub-page:horizontal {
+    background: @ACCENT2@;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:vertical {
+    background: @BORDER@;
+    border-radius: 5px;
+    min-height: 24px;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
+
+QCheckBox {
+    color: @TEXT@;
+    spacing: 6px;
+}
+
+QComboBox {
+    background: @BG2@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 5px;
+    padding: 3px 8px;
+}
+
+QComboBox QAbstractItemView {
+    background: @BG1@;
+    color: @TEXT@;
+    selection-background-color: @ACCENT@;
+    selection-color: @ACCENT_TEXT@;
+}
+
+QDialog {
+    background: @BG1@;
+    color: @TEXT@;
+}
+
+QDialog QLabel {
+    color: @TEXT@;
+}
+
+QLabel#SettingsHint {
+    color: @MUTED@;
+    font-size: 11px;
+}
+
+QListWidget#SettingsSections, QListWidget#DeviceList {
+    background: @BG0@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    outline: none;
+    padding: 4px;
+}
+
+QListWidget#SettingsSections::item {
+    padding: 6px 10px;
+    border-radius: 5px;
+    color: @MUTED@;
+}
+
+QListWidget#SettingsSections::item:selected {
+    background: @ACCENT@;
+    color: @ACCENT_TEXT@;
+}
+
+QListWidget#DeviceList::item {
+    padding: 5px 8px;
+    border-radius: 4px;
+}
+
+QListWidget#DeviceList::item:selected {
+    background: @ACCENT@;
+    color: @ACCENT_TEXT@;
+}
+
+QListWidget#DeviceList::item:hover {
+    background: @HOVER@;
+}
+
+QTabWidget::pane {
+    background: @BG0@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    margin-top: -1px;
+}
+
+QTabBar::tab {
+    background: @BG1@;
+    color: @MUTED@;
+    border: 1px solid @BORDER@;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 6px 12px;
+    margin-right: 2px;
+}
+
+QTabBar::tab:selected {
+    background: @BG0@;
+    color: @TEXT@;
+}
+
+QTabBar::tab:hover {
+    color: @TEXT@;
+}
+
+QGroupBox {
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 7px;
+    margin-top: 10px;
+    padding-top: 8px;
+    font-weight: 600;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+}
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit {
+    background: @BG2@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 5px;
+    padding: 4px 7px;
+    selection-background-color: @ACCENT@;
+    selection-color: @ACCENT_TEXT@;
+}
+
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
+    border-color: @ACCENT2@;
+}
+
+QSpinBox::up-button, QDoubleSpinBox::up-button {
+    width: 16px;
+}
+
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+    width: 16px;
+}
+
+QRadioButton, QCheckBox {
+    color: @TEXT@;
+    spacing: 6px;
+}
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 15px;
+    height: 15px;
+}
+
+QCheckBox::indicator:checked {
+    background: @ACCENT@;
+    border-radius: 3px;
+}
+
+QRadioButton::indicator:checked {
+    background: @ACCENT@;
+}
+
+QDialogButtonBox QPushButton {
+    min-width: 76px;
+    padding: 6px 14px;
+}
+
+QMessageBox {
+    background: @BG1@;
+}

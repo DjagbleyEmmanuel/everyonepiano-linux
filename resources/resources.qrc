@@ -1,0 +1,9 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <file alias="styles/base.qss">styles/base.qss</file>
+        <file alias="icons/everyonepiano.svg">icons/everyonepiano.svg</file>
+        <file alias="demo/ode_to_joy.eop">demo/ode_to_joy.eop</file>
+        <file alias="instruments/gmgsxg.ins">instruments/gmgsxg.ins</file>
+    </qresource>
+</RCC>

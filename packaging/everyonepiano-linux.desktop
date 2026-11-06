@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=EveryonePiano Linux
+GenericName=Piano Learning Tool
+Comment=Play, learn and export Everyone Piano .eop scores
+Exec=everyonepiano-linux %f
+TryExec=everyonepiano-linux
+Icon=everyonepiano-linux
+Terminal=false
+Categories=AudioVideo;Audio;Music;Education;
+MimeType=application/x-eop;
+Keywords=piano;music;keyboard;midi;eop;everyonepiano;learn;
+StartupWMClass=everyonepiano-linux
+StartupNotify=true
