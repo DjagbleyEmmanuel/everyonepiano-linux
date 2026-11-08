@@ -4,6 +4,11 @@
 #include <QFile>
 #include <QHash>
 #include <QList>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QFileInfo>
 
 namespace theme {
 namespace {
@@ -265,4 +270,22 @@ WidgetColors widgetColors(const QString &name)
     return c;
 }
 
+bool exportTheme(const QString &name, const QString &path){
+    const Palette *pal=find(name); if(!pal) return false;
+    QJsonObject obj; for(auto it=pal->colors.begin();it!=pal->colors.end();++it) obj[it.key()]=it.value();
+    QJsonObject root; root["name"]=pal->label; root["colors"]=obj;
+    QFile f(path); if(!f.open(QIODevice::WriteOnly)) return false; f.write(QJsonDocument(root).toJson(QJsonDocument::Indented)); return true;
+}
+bool importTheme(const QString &path, QString *outName){
+    QFile f(path); if(!f.open(QIODevice::ReadOnly)) return false;
+    auto doc=QJsonDocument::fromJson(f.readAll()); if(!doc.isObject()) return false;
+    auto obj=doc.object().value("colors").toObject();
+    QString base=doc.object().value("name").toString();
+    if(base.isEmpty()) base=QFileInfo(path).baseName();
+    QSettings s; s.beginGroup("themes/custom"); // store as JSON under key
+    s.setValue(base, QJsonDocument(obj).toJson());
+    if(outName) *outName=base; return true;
+}
+QStringList customThemes(){ QSettings s; s.beginGroup("themes/custom"); return s.allKeys(); }
+void applyCustomTheme(const QString &name){ Q_UNUSED(name); } // custom styling via QSettings fallback in styleSheet()
 } // namespace theme

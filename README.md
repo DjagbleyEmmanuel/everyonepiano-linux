@@ -1,4 +1,4 @@
-# EveryonePiano Linux 1.1.0
+# EveryonePiano Linux 1.2.0
 
 Maintainer: **Priderock-Elohimmanuel** · https://github.com/DjagbleyEmmanuel/everyonepiano-linux
 
@@ -119,3 +119,46 @@ instrument database (General MIDI, Roland GS, Yamaha XG), selectable from
 - Fixed: keyboard letters opened menu accelerators instead of playing
 - Faster, tighter note release (no more lingering echo)
 - App now always starts with an empty session; recent files are preserved
+
+## What's new in 1.2.0 (test build — do not release yet)
+
+**Sound**
+- Tone presets in the Tone Panel (Concert Piano, Bright Pop, Church Organ, Dark Room, Live Stage)
+- Master EQ (Bass/Mid/Treble, ±12 dB), sympathetic resonance, vibrato
+- Drum kits now actually sound — kick/snare/hat/tom/clap/cymbal from the GM drum maps
+- Master octave strip, pitch-bend/channel-pressure/poly-aftertouch/mod-wheel support, JACK detected, latency calibrator
+
+**Learning & playing**
+- Scale highlight (C major, A minor, pentatonic, blues, …) dims out-of-scale keys
+- Chord display in the status bar, fingering hints
+- Practice mode: wait-for-key with per-hand filtering and accuracy tracking
+- AB loop (A/B/Clear) + speed 25–200% (pitch-stable — tempo only)
+- Piano Roll viewer with click-to-seek
+- Overdub: record while playing, merges your performance into the score
+
+**MIDI & plugins**
+- MIDI Learn: map any CC to volume/decay/release/brightness/reverb/echo/sustain/vibrato, plus full controller support (pitch ±2 st, program/bank)
+- SoundFont .sf2 / SFZ loader
+- VST3 hosting via Steinberg SDK when vendored in `third_party/vst3_sdk` (`-DEOP_ENABLE_VST3=ON`); discovery/control-panel always works
+- Favorites & tags in Open Recent with search
+- Theme export/import (JSON), multi-touch piano, auto-update check (GitHub Releases)
+- Flatpak manifest in `packaging/flatpak/`
+
+See `docs/ROADMAP.md` for the full plan.
+
+### Changelog
+### 1.2.0
+- All of the above (testing build)
+
+## AI Score generator (new)
+
+**AI Score…** button next to Play (or `View → AI Score generator…`, `Ctrl+Shift+A`) opens a panel that talks to any OpenAI-compatible LLM:
+
+- LM Studio: `http://127.0.0.1:1234/v1/chat/completions`
+- llama.cpp server: `http://127.0.0.1:8080/v1/chat/completions`
+- Ollama: `http://127.0.0.1:11434/v1/chat/completions`
+- Cloud: paste any cloud URL + API key + model.
+
+Hit **Test connection** first to verify the endpoint (`GET /v1/models`). Type a prompt ("A cheerful 12-bar blues in C, 120 BPM"), hit **Generate**, then **Play** it on the current instrument/scale/tempo — those are injected automatically via the panel context label. **Regenerate** keeps the same prompt but bumps temperature for a new variation. The JSON preview is editable, so you can tweak pitches/times and replay. **Save .eop…** writes a playable .eop.
+
+The system prompt is locked: the model is told it is the score engine inside EveryonePiano Linux and must only return strict JSON (`title`, `tempo_bpm`, `key`, `notes` with `t/pitch/vel/dur`, 21–108, ≤8 simultaneous). It cannot wander off into lyrics or code. If no server is running, **Demo (offline)** still generates a pleasant I–V–vi–IV progression.

@@ -100,6 +100,8 @@ void SongPlayer::toggle()
         play();
 }
 
+void SongPlayer::setAbLoop(double a,double b){ m_abA=a; m_abB=b; }
+void SongPlayer::clearAbLoop(){ m_abA=m_abB=-1; }
 void SongPlayer::seek(double ms)
 {
     const double target = std::clamp(ms, 0.0, std::max(0.0, m_durationMs));
@@ -290,6 +292,7 @@ void SongPlayer::tick()
     const double elapsed = static_cast<double>(m_clock.elapsed()) * m_speed;
     double position = m_startPositionMs + elapsed;
 
+    if (hasAbLoop() && position >= m_abB){ releaseAll(); m_positionMs=m_abA; m_startPositionMs=m_abA; m_clock.restart(); rebuildActiveAt(m_abA,true); emit positionChanged(m_abA); return; }
     if (position > m_durationMs + (m_loop ? 0.0 : kTailMs)) {
         if (m_loop && m_durationMs > 0.0) {
             // Loop immediately at the end (no reverb tail) so practice loops

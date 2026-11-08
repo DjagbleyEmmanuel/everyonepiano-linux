@@ -1,15 +1,19 @@
-# Build output
 build/
-build_*/
 _CPack_Packages/
 *.deb
 *.tar.gz
 *.tar.bz2
 *.tar.xz
 *.tar.Z
-
-# Editor / OS
 .vscode/
 .idea/
 *.swp
 .DS_Store
+third_party/vst3_sdk/base/
+third_party/vst3_sdk/pluginterfaces/
+third_party/vst3_sdk/public.sdk/
+third_party/vst3_sdk/cmake/
+third_party/vst3_sdk/.git/
+third_party/vst3_sdk/**/*.so
+build_dbg/
+build_*/

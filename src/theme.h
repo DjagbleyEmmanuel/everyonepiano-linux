@@ -46,5 +46,9 @@ struct WidgetColors {
 };
 
 WidgetColors widgetColors(const QString &name);
+bool exportTheme(const QString &name, const QString &path);
+bool importTheme(const QString &path, QString *outName=nullptr);
+QStringList customThemes();
+void applyCustomTheme(const QString &name);
 
 } // namespace theme

@@ -35,7 +35,7 @@ public:
     struct Settings {
         // Audio
         QString deviceName;
-        int bufferMs = 40;
+        int bufferMs = 200;
         int volumePercent = 80;
         bool metronome = false;
         int metronomeBpm = 96;

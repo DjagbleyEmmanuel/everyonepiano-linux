@@ -89,6 +89,14 @@ void StaffWidget::setSong(const eop::Song &song)
     update();
 }
 
+void StaffWidget::setTranspose(int transpose, int leftOctave, int rightOctave)
+{
+    m_transpose = transpose;
+    m_leftOctave = leftOctave;
+    m_rightOctave = rightOctave;
+    update();
+}
+
 void StaffWidget::clearSong()
 {
     m_spans.clear();
@@ -278,8 +286,9 @@ void StaffWidget::paintEvent(QPaintEvent *)
         if (x < left - 20.0 || x > width() + 20.0)
             continue;
 
-        const bool treble = span.note >= 60;
-        const int index = diatonicIndex(span.note);
+        const int visualNote = std::clamp(span.note + m_transpose + (span.note < 60 ? m_leftOctave : m_rightOctave) * 12, 21, 108);
+        const bool treble = visualNote >= 60;
+        const int index = diatonicIndex(visualNote);
         const int reference = treble ? 30 : 18;
         const double bottomLine = treble ? trebleBottom : bassBottom;
         const double y = bottomLine - (index - reference) * (lineSpacing / 2.0);
@@ -305,7 +314,9 @@ void StaffWidget::paintEvent(QPaintEvent *)
 
         const bool active = m_playing && m_positionMs >= span.startMs
                             && m_positionMs <= span.endMs;
-        drawNote(painter, span, x, y, lineSpacing, active);
+        Span visual = span;
+        visual.note = visualNote;
+        drawNote(painter, visual, x, y, lineSpacing, active);
     }
 
     // Playhead.

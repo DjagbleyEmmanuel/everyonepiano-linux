@@ -188,6 +188,26 @@ void MidiInput::process()
         case SND_SEQ_EVENT_CONTROLLER:
             emit controllerChanged(event->data.control.param, event->data.control.value);
             break;
+#ifdef SND_SEQ_EVENT_PITCHBEND
+        case SND_SEQ_EVENT_PITCHBEND:
+            emit pitchBendChanged(event->data.control.value);
+            break;
+#endif
+#ifdef SND_SEQ_EVENT_CHANPRESS
+        case SND_SEQ_EVENT_CHANPRESS:
+            emit channelPressureChanged(event->data.control.value);
+            break;
+#endif
+#ifdef SND_SEQ_EVENT_KEYPRESS
+        case SND_SEQ_EVENT_KEYPRESS:
+            emit polyAftertouchChanged(event->data.note.note, event->data.note.velocity);
+            break;
+#endif
+#ifdef SND_SEQ_EVENT_PGMCHANGE
+        case SND_SEQ_EVENT_PGMCHANGE:
+            emit programChanged(event->data.control.value);
+            break;
+#endif
         default:
             break;
         }

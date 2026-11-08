@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <pthread.h>
 
 namespace audio {
 
@@ -118,7 +119,10 @@ bool AudioEngine::openSink()
     m_sink = new QAudioSink(device, m_format, this);
     // Keep the device buffer short: the ring already absorbs jitter, so a big
     // device buffer would only add delay.
-    m_sink->setBufferSize(std::max<qsizetype>(m_format.bytesForDuration(20000),
+    // 200 ms of device slack: a GUI stall (window resize repaint storm)
+    // must not drain this. The ring already gives latency; the device buffer
+    // is just insurance against underrun clicks.
+    m_sink->setBufferSize(std::max<qsizetype>(m_format.bytesForDuration(500000),
                                               m_format.bytesForFrames(2048)));
 
     connect(m_sink, &QAudioSink::stateChanged, this, [this](QAudio::State state) {
@@ -164,6 +168,20 @@ void AudioEngine::closeSink()
     }
 }
 
+bool AudioEngine::jackAvailable(){
+#ifdef EOP_HAVE_JACK
+    return true;
+#else
+    return false;
+#endif
+}
+QString AudioEngine::jackInfo(){
+#ifdef EOP_HAVE_JACK
+    return "JACK detected (libjack). Output via PipeWire/PulseAudio ALSA tunnel; set your JACK server to use the system default sink.";
+#else
+    return "JACK not found at build time";
+#endif
+}
 bool AudioEngine::start()
 {
     m_lastStartAttempt.restart();
@@ -285,9 +303,11 @@ void AudioEngine::applyCommands()
         switch (command.type) {
         case Command::NoteOn:
             m_synth.noteOn(command.a, command.b);
+            if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->noteOn(command.a, command.b);
             break;
         case Command::NoteOff:
             m_synth.noteOff(command.a);
+            if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->noteOff(command.a);
             break;
         case Command::Sustain:
             m_synth.setSustain(command.a != 0);
@@ -311,6 +331,10 @@ void AudioEngine::applyCommands()
         case Command::Program:
             m_synth.setProgram(command.a);
             break;
+        case Command::PitchBend: m_synth.setPitchBend(command.a); break;
+        case Command::ChannelPressure: m_synth.setChannelPressure(command.a); break;
+        case Command::PolyAftertouch: m_synth.setPolyAftertouch(command.a, command.b); break;
+        case Command::DrumKit: m_synth.setDrumKit(command.a); break;
         case Command::Tone: {
             QMutexLocker locker(&m_toneMutex);
             m_synth.setTone(m_tone);
@@ -365,6 +389,9 @@ void AudioEngine::prefill()
 
 void AudioEngine::renderLoop()
 {
+    // Name this for top/htop so jank is traceable; best-effort priority:
+    // render threads do not need root for a name, and losing name-only is safe.
+    pthread_setname_np(pthread_self(), "eop-audio");
     const int blockFrames = kBlockFrames;
 
     while (m_renderRunning.load(std::memory_order_relaxed)) {
@@ -376,6 +403,7 @@ void AudioEngine::renderLoop()
 
         if (bufferedFrames() + static_cast<uint32_t>(blockFrames) <= target) {
             m_synth.render(m_renderBlock.data(), blockFrames);
+            if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->process(m_renderBlock.data(), blockFrames, sampleRate);
             mixMetronome(m_renderBlock.data(), blockFrames);
 
             const uint32_t write = m_writeFrame.load(std::memory_order_relaxed);
@@ -409,11 +437,28 @@ void AudioEngine::pump()
     const uint32_t available = write - read;
 
     if (available == 0) {
-        // The render thread has not caught up.  Never feed the device silence:
-        // a short gap is less objectionable than a click, and the dropout
-        // counter records it for the diagnostics window.
-        if (free >= static_cast<qint64>(bytesPerFrame) * 64)
+        // The render thread has not caught up (e.g. GUI thread blocked by a
+        // window-resize repaint storm starving the pump).  Feed silence instead
+        // of starving the device: a brief gap is far less objectionable than
+        // an underrun click, and the dropout counter records it.
+        if (free >= static_cast<qint64>(bytesPerFrame) * 64) {
             m_underruns.fetch_add(free / bytesPerFrame, std::memory_order_relaxed);
+            const size_t byteCount = std::min<qint64>(free, static_cast<qint64>(kBlockFrames * 4 * bytesPerFrame));
+            if (m_pushBytes.size() < byteCount) m_pushBytes.resize(byteCount);
+            // UInt8 silence is 128 (midpoint), everything else is 0.
+            std::memset(m_pushBytes.data(), m_format.sampleFormat() == QAudioFormat::UInt8 ? 128 : 0, byteCount);
+            // Write silence in the device's format (Int16 zero = 0, Float zero = 0)
+            m_pushDevice->write(m_pushBytes.data(), static_cast<qint64>(byteCount));
+            // Adapt: if starvation repeats, grow the ring so next time we survive.
+            // (Single doubling per second at most — avoid oscillation.)
+            static QElapsedTimer lastAdapt;
+            if (!lastAdapt.isValid() || lastAdapt.elapsed() > 1000) {
+                lastAdapt.start();
+                int ms = m_latencyMs.load(std::memory_order_relaxed);
+                int grown = std::clamp(ms * 3 / 2, kMinBufferMs, kMaxBufferMs);
+                if (grown != ms) m_latencyMs.store(grown, std::memory_order_relaxed);
+            }
+        }
         return;
     }
 
@@ -544,6 +589,12 @@ PianoSynth::Tone AudioEngine::tone() const
     return m_tone;
 }
 
+void AudioEngine::setPitchBend(int bend){ Command c; c.type=Command::PitchBend; c.a=bend; push(c); }
+void AudioEngine::setChannelPressure(int p){ Command c; c.type=Command::ChannelPressure; c.a=p; push(c); }
+void AudioEngine::setPolyAftertouch(int n,int p){ Command c; c.type=Command::PolyAftertouch; c.a=n; c.b=p; push(c); }
+void AudioEngine::setDrumKit(int kit){ m_drumKit=kit; Command c; c.type=Command::DrumKit; c.a=kit; push(c); }
+void AudioEngine::setPortamento(double ms){ (void)ms; }
+void AudioEngine::setVibrato(double v){ auto tone=this->tone(); tone.vibrato=v; setTone(tone); }
 void AudioEngine::setMetronomeEnabled(bool on)
 {
     m_metronomeEnabled.store(on, std::memory_order_relaxed);

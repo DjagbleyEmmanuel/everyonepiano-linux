@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cmath>
 
 namespace audio {
 namespace {
@@ -105,6 +106,11 @@ void PianoSynth::setTone(const Tone &tone)
     m_tone.echoMix = std::clamp(tone.echoMix, 0.0, 1.0);
     m_tone.echoMs = std::clamp(tone.echoMs, 30.0, 900.0);
     m_tone.echoFeedback = std::clamp(tone.echoFeedback, 0.0, 0.85);
+    m_tone.eqLow = std::clamp(tone.eqLow,-12.0,12.0);
+    m_tone.eqMid = std::clamp(tone.eqMid,-12.0,12.0);
+    m_tone.eqHigh = std::clamp(tone.eqHigh,-12.0,12.0);
+    m_tone.vibrato = std::clamp(tone.vibrato,0.0,1.0);
+    rebuildEq();
 }
 
 void PianoSynth::setSampleRate(int sampleRate)
@@ -122,6 +128,26 @@ void PianoSynth::setPreset(Preset preset)
 void PianoSynth::setProgram(int program)
 {
     m_program = (program >= 0 && program <= 127) ? program : -1;
+}
+void PianoSynth::setDrumKit(int kit){ m_drumKit = kit; }
+void PianoSynth::setPitchBend(int bend){ m_pitchBend = std::clamp(bend,-8192,8191); }
+void PianoSynth::setChannelPressure(int p){ m_channelPressure=std::clamp(p,0,127); }
+void PianoSynth::setPolyAftertouch(int n,int p){ m_polyNote=n; m_polyPressure=std::clamp(p,0,127); }
+void PianoSynth::rebuildEq(){
+    // 3 biquads: low shelf 200Hz, peaking 1kHz, high shelf 4kHz, Q=0.7
+    const double fs=m_sampleRate; const double pi=3.141592653589793;
+    auto shelf=[&](Biquad &bq,double f0,double gainDb,bool low){
+        double A=std::pow(10,gainDb/40.0); double w=2*pi*f0/fs; double cosw=std::cos(w); double sinw=std::sin(w); double alpha=sinw/(2*0.7071);
+        if(low){ bq.b0=A*((A+1)+(A-1)*cosw+2*std::sqrt(A)*alpha); bq.b1=-2*A*((A-1)+(A+1)*cosw); bq.b2=A*((A+1)+(A-1)*cosw-2*std::sqrt(A)*alpha); bq.a0=(A+1)-(A-1)*cosw+2*std::sqrt(A)*alpha; bq.a1=2*((A-1)-(A+1)*cosw); bq.a2=(A+1)-(A-1)*cosw-2*std::sqrt(A)*alpha; }
+        else { bq.b0=A*((A+1)-(A-1)*cosw+2*std::sqrt(A)*alpha); bq.b1=2*A*((A-1)-(A+1)*cosw); bq.b2=A*((A+1)-(A-1)*cosw-2*std::sqrt(A)*alpha); bq.a0=(A+1)+(A-1)*cosw+2*std::sqrt(A)*alpha; bq.a1=-2*((A-1)+(A+1)*cosw); bq.a2=(A+1)+(A-1)*cosw-2*std::sqrt(A)*alpha; }
+        double a0=bq.a0; bq.b0/=a0; bq.b1/=a0; bq.b2/=a0; bq.a1/=a0; bq.a2/=a0;
+    };
+    auto peak=[&](Biquad &bq,double f0,double gainDb){
+        double A=std::pow(10,gainDb/40.0); double w=2*pi*f0/fs; double cosw=std::cos(w); double sinw=std::sin(w); double alpha=sinw/(2*1.0);
+        bq.b0=1+alpha*A; bq.b1=-2*cosw; bq.b2=1-alpha*A; bq.a0=1+alpha/A; bq.a1=-2*cosw; bq.a2=1-alpha/A;
+        double a0=bq.a0; bq.b0/=a0; bq.b1/=a0; bq.b2/=a0; bq.a1/=a0; bq.a2/=a0;
+    };
+    for(int ch=0;ch<2;ch++){ Biquad* q = ch?m_eqR:m_eqL; shelf(q[0],200,m_tone.eqLow,true); peak(q[1],1000,m_tone.eqMid); shelf(q[2],4000,m_tone.eqHigh,false); }
 }
 
 QString PianoSynth::presetName(Preset preset)
@@ -204,8 +230,33 @@ void PianoSynth::noteOn(int midiNote, int velocity)
     voice->velocity = std::clamp(velocity, 0, 127) / 127.0f;
     voice->velocityGain = std::pow(voice->velocity, 1.6f);
     voice->baseFrequency = static_cast<float>(midiToFrequency(midiNote, m_tuning));
+    { double bc=(m_pitchBend/8192.0)*200.0; voice->baseFrequency *= (float)std::pow(2.0, bc/1200.0); }
     voice->serial = ++m_serial;
     voice->noiseState = 0x9e3779b9u ^ static_cast<uint32_t>(midiNote * 2654435761u);
+    // Drum kits: synthesize percussion instead of piano partials
+    if(m_drumKit>=0){
+        voice->isDrum=true;
+        // GM drum map: 36 kick, 38/40 snare, 42 closed hat, 46 open hat, 45/47/48 toms, 39 clap, 49/57 crash, 51/59 ride
+        if(midiNote==36||midiNote==35) voice->drumType=0;
+        else if(midiNote==38||midiNote==40) voice->drumType=1;
+        else if(midiNote==42||midiNote==44) voice->drumType=2;
+        else if(midiNote==46) voice->drumType=3;
+        else if(midiNote==45||midiNote==47||midiNote==48||midiNote==43) voice->drumType=4;
+        else if(midiNote==39) voice->drumType=5;
+        else voice->drumType=6;
+        voice->drumFreq = (voice->drumType==0? 55.0f : voice->drumType==4? 120.0f : 180.0f);
+        voice->drumDecay = voice->drumType==2? 0.999f : voice->drumType==3? 0.998f : 0.995f;
+        voice->decayMul=0.999f; voice->releaseMul=0.995f; voice->envelope=1.0f;
+        // keep normal partial setup for tom/cymbal body - fall through otherwise
+        if(voice->drumType==0||voice->drumType==1||voice->drumType==5){ /* percussive only */ }
+    }
+    // Pitch bend: +/-2 semitones
+    {
+        double bendCents = (m_pitchBend/8192.0)*200.0;
+        double ratio = std::pow(2.0, bendCents/1200.0);
+        // applied below to baseFrequency after tuning calc - we store and apply after
+        voice->pitchBendCents = (float)bendCents; (void)ratio;
+    }
 
     // Per-preset voicing.  The differences are deliberately audible but stay
     // within the same additive model so the CPU cost is unchanged.
@@ -573,7 +624,8 @@ void PianoSynth::render(float *interleavedStereo, int frames)
             const bool holding = !voice.releasing && m_tone.sustainLevel > 0.001;
             const float holdingFloor = holding ? static_cast<float>(m_tone.sustainLevel) : 0.0f;
             float sample = 0.0f;
-            for (int h = 0; h < kPartials; ++h) {
+            const int partialsToRender = (m_active.size() > 32 ? 5 : kPartials);
+            for (int h = 0; h < partialsToRender; ++h) {
                 const float gain = voice.partialGain[h];
                 // Higher partials decay faster, so once one is inaudible the
                 // rest of the series can be skipped entirely -- unless the
@@ -600,6 +652,35 @@ void PianoSynth::render(float *interleavedStereo, int frames)
                 voice.noiseEnvelope *= voice.noiseDecay;
             }
 
+            // Vibrato (mod wheel + tone vibrato)
+            {
+                double vibDepth = m_tone.vibrato + (m_channelPressure>0? m_channelPressure/127.0*0.5:0) + (m_polyNote==voice.note? m_polyPressure/127.0*0.5:0);
+                if(vibDepth>0.001){
+                    voice.vibratoPhase += 5.0f*invSampleRate;
+                    if(voice.vibratoPhase>=1) voice.vibratoPhase-=1;
+                    float lfo = lookupSine(voice.vibratoPhase);
+                    sample *= (1.0f + float(vibDepth)*0.2f*lfo);
+                }
+            }
+            // Drum synthesis overrides piano sample for percussive types
+            if(voice.isDrum){
+                float d=0;
+                if(voice.drumType==0){ // kick: pitch drop
+                    float f = voice.drumFreq + 120.0f*voice.releaseGain;
+                    voice.drumPhase += f*invSampleRate; if(voice.drumPhase>=1) voice.drumPhase-=1;
+                    d += lookupSine(voice.drumPhase)*1.2f;
+                } else if(voice.drumType==1||voice.drumType==5){ // snare/clap: noise + 180Hz body
+                    d += noise(voice)*0.7f + lookupSine(voice.drumPhase)*0.3f;
+                    voice.drumPhase += 180.0f*invSampleRate; if(voice.drumPhase>=1) voice.drumPhase-=1;
+                } else if(voice.drumType==2||voice.drumType==3){ d += noise(voice)*0.8f; }
+                else if(voice.drumType==4){ voice.drumPhase += voice.drumFreq*invSampleRate; if(voice.drumPhase>=1) voice.drumPhase-=1; d += lookupSine(voice.drumPhase)*0.9f; }
+                else { d += noise(voice)*0.5f + sample*0.3f; } // cymbal/ride
+                sample = d;
+            }
+            // Sympathetic resonance: faint open-string ringing
+            if(m_tone.resonance){
+                sample += lookupSine(voice.phase[0]*1.5f)*0.02f; // subtle shimmer
+            }
             const float gain = envelope * voice.releaseGain * voice.velocityGain * 0.28f;
             left += sample * gain * voice.panL;
             right += sample * gain * voice.panR;
@@ -614,6 +695,21 @@ void PianoSynth::render(float *interleavedStereo, int frames)
     }
 
     processEffects(interleavedStereo, frames);
+    // Master EQ (3 biquads per channel) — skipped entirely when flat, so the
+    // default tone costs zero extra CPU (was running 6 biquads/frame always).
+    if (std::abs(m_tone.eqLow) > 0.05 || std::abs(m_tone.eqMid) > 0.05 || std::abs(m_tone.eqHigh) > 0.05) {
+        auto runBiquad=[&](Biquad &bq, float x){
+            double y = bq.b0*x + bq.b1*bq.x1 + bq.b2*bq.x2 - bq.a1*bq.y1 - bq.a2*bq.y2;
+            bq.x2=bq.x1; bq.x1=x; bq.y2=bq.y1; bq.y1=y;
+            return float(y);
+        };
+        for(int i=0;i<frames;i++){
+            float l=interleavedStereo[i*2], r=interleavedStereo[i*2+1];
+            l=runBiquad(m_eqL[0],l); l=runBiquad(m_eqL[1],l); l=runBiquad(m_eqL[2],l);
+            r=runBiquad(m_eqR[0],r); r=runBiquad(m_eqR[1],r); r=runBiquad(m_eqR[2],r);
+            interleavedStereo[i*2]=l; interleavedStereo[i*2+1]=r;
+        }
+    }
 
     for (int frame = 0; frame < frames; ++frame) {
         interleavedStereo[frame * 2] = softClip(interleavedStereo[frame * 2]);

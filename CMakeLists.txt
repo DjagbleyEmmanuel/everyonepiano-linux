@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(everyonepiano-linux
-    VERSION 1.1.0
+    VERSION 1.3.0
     DESCRIPTION "Native Linux player for Everyone Piano .eop scores"
     HOMEPAGE_URL "https://github.com/DjagbleyEmmanuel/everyonepiano-linux"
     LANGUAGES CXX)
@@ -18,12 +18,19 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Multimedia Svg)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Multimedia Svg Network)
 
 # Optional ALSA sequencer support for real MIDI keyboards.
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
     pkg_check_modules(ALSA QUIET alsa)
+endif()
+pkg_check_modules(JACK QUIET jack)
+if(JACK_FOUND)
+    add_compile_definitions(EOP_HAVE_JACK)
+    include_directories(${JACK_INCLUDE_DIRS})
+    link_libraries(${JACK_LIBRARIES})
+    message(STATUS "JACK enabled")
 endif()
 if(ALSA_FOUND)
     add_compile_definitions(EOP_HAVE_ALSA)
@@ -34,6 +41,16 @@ else()
     message(STATUS "ALSA not found - MIDI input disabled")
 endif()
 
+# VST3 SDK (optional - vendors only when present in third_party/vst3_sdk)
+option(EOP_ENABLE_VST3 "Enable VST3 audio hosting (needs Steinberg SDK)" ON)
+if(EOP_ENABLE_VST3 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3_sdk/pluginterfaces/base/funknown.h")
+    add_compile_definitions(EOP_HAVE_VST3_SDK)
+    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3_sdk)
+    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3_sdk/pluginterfaces)
+    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3_sdk/base)
+    include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3_sdk/public.sdk)
+    message(STATUS "VST3 SDK found")
+endif()
 include(GNUInstallDirs)
 
 set(EOP_LIB_SOURCES
@@ -79,6 +96,28 @@ set(EOP_LIB_SOURCES
     src/instrumentdialog.h
     src/tonepanel.cpp
     src/tonepanel.h
+    src/chord.cpp
+    src/chord.h
+    src/pianoroll.cpp
+    src/pianoroll.h
+    src/practice.cpp
+    src/practice.h
+    src/midilearn.cpp
+    src/midilearn.h
+    src/soundfont.cpp
+    src/soundfont.h
+    src/vst3host.cpp
+    src/vst3host.h
+    src/latencydialog.cpp
+    src/latencydialog.h
+    src/updatechecker.cpp
+    src/updatechecker.h
+    src/ai.cpp
+    src/ai.h
+    src/aipanel.cpp
+    src/aipanel.h
+    src/knobwidget.cpp
+    src/knobwidget.h
     src/midiexport.cpp
     src/midiexport.h
     src/midiimport.cpp
@@ -97,6 +136,7 @@ target_link_libraries(everyonepiano-linux PRIVATE
     Qt6::Widgets
     Qt6::Multimedia
     Qt6::Svg
+    Qt6::Network
 )
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -130,8 +170,15 @@ if(EOP_BUILD_DEV_TOOLS)
 
     add_executable(live_audio_test tests/live_audio_test.cpp
         src/audioengine.cpp src/audioengine.h
-        src/pianosynth.cpp src/pianosynth.h)
-    target_include_directories(live_audio_test PRIVATE src)
+        src/pianosynth.cpp src/pianosynth.h
+        src/vst3host.cpp src/vst3host.h)
+
+    add_executable(ai_mock_test tests/ai_mock_test.cpp
+        src/ai.cpp src/ai.h
+        src/eop.cpp src/eop.h)
+    target_include_directories(ai_mock_test PRIVATE src)
+    target_link_libraries(ai_mock_test PRIVATE Qt6::Core Qt6::Network)
+    target_include_directories(live_audio_test PRIVATE src third_party/vst3_sdk third_party/vst3_sdk/pluginterfaces)
     target_link_libraries(live_audio_test PRIVATE Qt6::Core Qt6::Multimedia)
 endif()
 
@@ -193,7 +240,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "sound")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/DjagbleyEmmanuel/everyonepiano-linux")
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
-    "libc6 (>= 2.31), libstdc++6 (>= 11), libqt6core6 (>= 6.2), libqt6gui6 (>= 6.2), libqt6widgets6 (>= 6.2), libqt6multimedia6 (>= 6.2), libqt6svg6 (>= 6.2), libasound2 (>= 1.2)")
+    "libc6 (>= 2.31), libstdc++6 (>= 11), libqt6core6 (>= 6.2), libqt6gui6 (>= 6.2), libqt6widgets6 (>= 6.2), libqt6multimedia6 (>= 6.2), libqt6svg6 (>= 6.2), libqt6network6 (>= 6.2), libasound2 (>= 1.2)")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst;${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

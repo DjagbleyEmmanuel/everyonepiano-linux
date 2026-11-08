@@ -146,6 +146,18 @@ ControlPanel::ControlPanel(QWidget *parent)
         m_bpm = new StepperWidget(40, 240, 96, 1, QStringLiteral(" BPM"));
         row->addWidget(m_bpm, 2);
     }
+    // Master octave + AB loop
+    {
+        auto *row = makeRow(column, makeRowLabel(QStringLiteral("Master")));
+        m_masterOctave = new StepperWidget(-3, 3, 0, 1);
+        row->addWidget(m_masterOctave, 1);
+        row->addSpacing(4);
+        m_abA = new QPushButton("A"); m_abA->setCheckable(true); m_abA->setFocusPolicy(Qt::NoFocus);
+        m_abB = new QPushButton("B"); m_abB->setCheckable(true); m_abB->setFocusPolicy(Qt::NoFocus);
+        m_abClear = new QPushButton("Clear"); m_abClear->setFocusPolicy(Qt::NoFocus);
+        m_abLabel = new QLabel("—");
+        row->addWidget(m_abA); row->addWidget(m_abB); row->addWidget(m_abClear); row->addWidget(m_abLabel);
+    }
 
     column->addStretch(1);
 
@@ -188,6 +200,10 @@ ControlPanel::ControlPanel(QWidget *parent)
     connect(m_bpm, &StepperWidget::valueChanged, this, [this](int bpm) {
         emit metronomeChanged(m_metronomeOn, bpm);
     });
+    connect(m_masterOctave, &StepperWidget::valueChanged, this, [this](int v){ emit masterOctaveChanged(v); });
+    connect(m_abA, &QPushButton::clicked, this, [this]{ emit abSetA(-1); });
+    connect(m_abB, &QPushButton::clicked, this, [this]{ emit abSetB(-1); });
+    connect(m_abClear, &QPushButton::clicked, this, [this]{ emit abClear(); if(m_abLabel) m_abLabel->setText("—"); });
 }
 
 void ControlPanel::updateSustainLabel(QPushButton *button, bool on)
@@ -251,6 +267,8 @@ void ControlPanel::setHands(bool left, bool right)
     m_rightEnabled = right;
 }
 
+void ControlPanel::setMasterOctave(int oct){ if(m_masterOctave) m_masterOctave->setValue(oct); }
+void ControlPanel::setAbLoop(double a,double b){ if(m_abLabel) m_abLabel->setText(QString::number(a)+"--"+QString::number(b)); }
 void ControlPanel::setMetronome(bool on, int bpm)
 {
     m_metronome->blockSignals(true);
@@ -262,3 +280,5 @@ void ControlPanel::setMetronome(bool on, int bpm)
     m_metronomeOn = on;
     updateSustainLabel(m_metronome, on);
 }
+
+// masterOctave signal emits from UI wiring in MainWindow

@@ -166,11 +166,12 @@ void InstrumentDialog::updatePreview()
 }
 
 int InstrumentDialog::selectedProgram() const
-{
-    QTreeWidgetItem *item = m_list->currentItem();
-    if (!item || item->data(0, Qt::UserRole + 1).toBool())
-        return -1;   // drum maps are not pitched programs
-    return item->data(0, Qt::UserRole).toInt();
+{ QTreeWidgetItem *item=m_list->currentItem(); if(!item||item->data(0,Qt::UserRole+1).toBool()) return -1; return item->data(0,Qt::UserRole).toInt(); }
+bool InstrumentDialog::isDrumSelection() const{ QTreeWidgetItem*it=m_list->currentItem(); return it && it->data(0,Qt::UserRole+1).toBool(); }
+int InstrumentDialog::selectedDrumKit() const{
+    const int soundBanks=instruments::banks().size();
+    int idx=m_bank->currentIndex();
+    return idx>=soundBanks ? idx-soundBanks : -1;
 }
 
 QString InstrumentDialog::selectedName() const
@@ -181,7 +182,6 @@ QString InstrumentDialog::selectedName() const
 
 void InstrumentDialog::audition()
 {
-    const int program = selectedProgram();
-    if (program >= 0)
-        emit previewRequested(program);
+    if(isDrumSelection()){ emit previewRequested(-1000 - selectedDrumKit()); return; }
+    const int program=selectedProgram(); if(program>=0) emit previewRequested(program);
 }

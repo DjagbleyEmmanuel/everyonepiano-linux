@@ -2,9 +2,10 @@
 #pragma once
 
 #include <QWidget>
+class QLabel;
 
 class QPushButton;
-class StepperWidget;
+class StepperWidget; class QPushButton;
 
 // The compact performance panel: key, octave shifts, dynamics, sustain,
 // speed and per-hand enable toggles.
@@ -22,6 +23,8 @@ public:
     void setSpeed(int percent);
     void setHands(bool left, bool right);
     void setMetronome(bool on, int bpm);
+    void setMasterOctave(int oct);
+    void setAbLoop(double a, double b);
 
 signals:
     void transposeChanged(int semitones);
@@ -33,6 +36,8 @@ signals:
     void speedChanged(int percent);
     void handsChanged(bool left, bool right);
     void metronomeChanged(bool on, int bpm);
+    void masterOctaveChanged(int oct);
+    void abSetA(double ms); void abSetB(double ms); void abClear();
 
 private:
     void updateSustainLabel(QPushButton *button, bool on);
@@ -55,4 +60,7 @@ private:
     bool m_leftEnabled = true;
     bool m_rightEnabled = true;
     bool m_metronomeOn = false;
+    StepperWidget *m_masterOctave = nullptr;
+    QPushButton *m_abA=nullptr, *m_abB=nullptr, *m_abClear=nullptr;
+    QLabel *m_abLabel=nullptr;
 };

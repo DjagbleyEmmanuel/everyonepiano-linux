@@ -24,6 +24,14 @@ class QSlider;
 class QTimer;
 
 class ControlPanel;
+class PianoRollWidget;
+class PracticeManager;
+class MidiLearn;
+class SoundFontLoader;
+class Vst3Host;
+class UpdateChecker;
+class QComboBox;
+class QLineEdit;
 class KeyboardMapWidget;
 class MidiInput;
 class PianoKeyboardWidget;
@@ -71,6 +79,22 @@ private slots:
     void showTonePanel();
     void installPluginArchive();
     void toggleLoop();
+    void openPractice();
+    void togglePractice(bool on);
+    void openAiPanel();
+    void openPianoRoll();
+    void openMidiLearn();
+    void openLatency();
+    void exportTheme();
+    void importTheme();
+    void openRecentWithFavorites();
+    void loadSoundFont();
+    void checkUpdates();
+    void toggleOverdub();
+    void toggleFingering();
+    void onMasterOctaveChanged(int oct);
+    void onScaleChanged(const QString &name);
+    void requestAbSetA(double ms); void requestAbSetB(double ms);
     void panic();
 
 private:
@@ -93,6 +117,7 @@ private:
     void updateSongInfo();
     void refreshHighlights();
     void rebuildPianoLabels();
+    void syncTransposeVisuals();
     void addPerformanceActions(QMenu &menu);
     void showKeyContextMenu(const QPoint &globalPos, uint8_t scanCode,
                             const std::vector<int> &notes);
@@ -119,6 +144,9 @@ private:
     QPushButton *m_playButton = nullptr;
     QPushButton *m_recButton = nullptr;
     QPushButton *m_stopButton = nullptr;
+    QPushButton *m_practiceToggle = nullptr;
+    QAction *m_practiceAction = nullptr;
+    QAction *m_aiAction = nullptr;
 
     QLabel *m_titleLabel = nullptr;
     QLabel *m_authorLabel = nullptr;
@@ -146,6 +174,7 @@ private:
     QAction *m_metronomeAction = nullptr;
     QAction *m_instrumentAction = nullptr;
     QAction *m_loopAction = nullptr;
+    QAction *m_breathingAction = nullptr;
     QAction *m_deviceInfoAction = nullptr;
     QActionGroup *m_themeGroup = nullptr;
 
@@ -178,4 +207,19 @@ private:
     std::vector<eop::NoteEvent> m_recordedEvents;
 
     QElapsedTimer m_uiClock;
+    PianoRollWidget *m_roll = nullptr;
+    PracticeManager *m_practice = nullptr;
+    MidiLearn *m_learn = nullptr;
+    SoundFontLoader *m_sf = nullptr;
+    Vst3Host *m_vst3 = nullptr;
+    UpdateChecker *m_update = nullptr;
+    QLabel *m_chordLabel = nullptr;
+    QLabel *m_practiceLabel = nullptr;
+    QComboBox *m_scaleBox = nullptr;
+    int m_masterOctave = 0;
+    bool m_overdub = false;
+    bool m_showFingering = false;
+    QString m_scaleId;
+    QSet<int> m_activeNotesCopy;
+    double m_abA = -1, m_abB = -1;
 };

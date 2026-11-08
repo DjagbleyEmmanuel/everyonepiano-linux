@@ -17,6 +17,8 @@ public:
 
     // -1 when a drum key map (rather than a pitched program) is selected.
     int selectedProgram() const;
+    bool isDrumSelection() const;
+    int selectedDrumKit() const;
     QString selectedName() const;
 
 signals:

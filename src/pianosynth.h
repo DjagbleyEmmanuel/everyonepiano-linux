@@ -55,8 +55,18 @@ public:
         double echoMix = 0.0;       // 0..1
         double echoMs = 220.0;      // 40..900  : echo spacing
         double echoFeedback = 0.25; // 0..0.85
+        double eqLow = 0.0;   // -12..+12 dB
+        double eqMid = 0.0;   // -12..+12 dB
+        double eqHigh = 0.0;  // -12..+12 dB
+        bool resonance = false; // sympathetic strings
+        double vibrato = 0.0;   // 0..1 depth (mod wheel)
     };
     void setTone(const Tone &tone);
+    void setDrumKit(int kit);
+    int drumKit() const { return m_drumKit; }
+    void setPitchBend(int bend); // -8192..8191
+    void setChannelPressure(int pressure); // 0..127
+    void setPolyAftertouch(int note, int pressure);
     const Tone &tone() const { return m_tone; }
 
     // Master tuning for A4, in Hz (415 .. 466).
@@ -114,6 +124,13 @@ private:
         float releaseGain = 1.0f;
 
         uint64_t serial = 0;
+        bool isDrum = false;
+        int drumType = 0; // 0 kick,1 snare,2 closed hat,3 open hat,4 tom,5 clap,6 cymbal
+        float drumFreq = 0;
+        float drumPhase = 0;
+        float drumDecay = 0;
+        float pitchBendCents = 0;
+        float vibratoPhase = 0;
     };
 
     int allocateVoice(int note);
@@ -129,6 +146,10 @@ private:
     uint64_t m_serial = 0;
     Preset m_preset = Preset::ConcertGrand;
     int m_program = -1;
+    int m_drumKit = -1;
+    int m_pitchBend = 0;
+    int m_channelPressure = 0;
+    int m_polyNote = -1; int m_polyPressure = 0;
     double m_tuning = 440.0;
     std::vector<Voice> m_voices;
     std::vector<int> m_active;
@@ -141,6 +162,9 @@ private:
     size_t m_combPos[2][kCombs] = {};
     size_t m_allpassPos[2][2] = {};
     float m_combDamp[2][kCombs] = {};
+    struct Biquad{ double b0=1,b1=0,b2=0,a0=1,a1=0,a2=0,x1=0,x2=0,y1=0,y2=0; };
+    Biquad m_eqL[3], m_eqR[3];
+    void rebuildEq();
     // Echo delay line.
     std::vector<float> m_echo[2];
     size_t m_echoPos = 0;

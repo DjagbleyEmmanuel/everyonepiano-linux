@@ -5,6 +5,7 @@
 
 #include <QLinearGradient>
 #include <QContextMenuEvent>
+#include <QDateTime>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -41,6 +42,8 @@ PianoKeyboardWidget::PianoKeyboardWidget(QWidget *parent)
     setThemeColors(theme::widgetColors(theme::defaultName()));
 
     m_animTimer.setInterval(30);
+    m_breathTimer.setInterval(83); // ~12fps (was 30fps: full piano repaint each tick starved audio)
+    connect(&m_breathTimer, &QTimer::timeout, this, [this]{ update(); });
     m_animTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_animTimer, &QTimer::timeout, this, &PianoKeyboardWidget::advanceAnimations);
 }
@@ -117,6 +120,27 @@ void PianoKeyboardWidget::setOuterGlow(bool enabled)
     update();
 }
 
+void PianoKeyboardWidget::setScaleHighlight(const QSet<int> &notes){ m_scaleNotes=notes; update(); }
+void PianoKeyboardWidget::setShowFingering(bool on){ m_showFingering=on; update(); }
+QStringList PianoKeyboardWidget::breathingThemes()
+{
+    return {QStringLiteral("Rainbow"), QStringLiteral("Ocean"), QStringLiteral("Sunset"),
+            QStringLiteral("Forest"), QStringLiteral("Neon"), QStringLiteral("Aurora")};
+}
+void PianoKeyboardWidget::setBreathingEnabled(bool on)
+{
+    m_breathing = on;
+    if (on) { m_breathStart = QDateTime::currentMSecsSinceEpoch(); m_breathTimer.start(); }
+    else m_breathTimer.stop();
+    update();
+}
+void PianoKeyboardWidget::setBreathingTheme(int theme)
+{
+    m_breathingTheme = std::clamp(theme, 0, 5);
+    m_breathStart = QDateTime::currentMSecsSinceEpoch();
+    if (m_breathing) { m_breathTimer.start(); }
+    update();
+}
 void PianoKeyboardWidget::setThemeColors(const theme::WidgetColors &colors)
 {
     m_palette.whiteTop = colors.whiteKeyTop;
@@ -339,6 +363,7 @@ void PianoKeyboardWidget::paintEvent(QPaintEvent *)
         QPainterPath capPath;
         capPath.addRoundedRect(cap, 3, 3);
         painter.fillPath(capPath, gradient);
+        if(!m_scaleNotes.isEmpty() && !m_scaleNotes.contains(note)) painter.fillPath(capPath, QColor(0,0,0,70));
         if (play && m_effectsEnabled && m_outerGlow) {
             QColor glowColor = colorFor(note, true);
             glowColor.setAlpha(static_cast<int>(110 * playLevel));
@@ -364,6 +389,15 @@ void PianoKeyboardWidget::paintEvent(QPaintEvent *)
                              keys::noteName(note));
         }
 
+        if(m_showFingering){
+            int pc=(note%12+12)%12;
+            static const int fing[12]={1,0,2,0,3,4,0,5,0,1,0,2};
+            int f=fing[pc];
+            if(f>0 && !keys::isBlackKey(note)){
+                painter.setPen(QColor(220,60,60)); QFont ff=painter.font(); ff.setBold(true); painter.setFont(ff);
+                painter.drawText(cap.adjusted(0,0,0,-22), Qt::AlignHCenter|Qt::AlignBottom, QString::number(f));
+            }
+        }
         const auto label = m_labels.constFind(note);
         if (label != m_labels.constEnd() && !label.value().isEmpty()) {
             painter.setPen(user || play ? QColor(30, 24, 10) : QColor(70, 64, 55));
@@ -456,8 +490,44 @@ void PianoKeyboardWidget::paintEvent(QPaintEvent *)
                              label.value());
         }
     }
+    // RGB breathing light overlay (post-keys tint so it actually glows)
+    if (m_breathing) {
+        double secs = (QDateTime::currentMSecsSinceEpoch() - m_breathStart) / 1000.0;
+        double pulse = 0.5 + 0.5 * std::sin(secs * 1.4);
+        double reactive = std::clamp(0.35 + (int)m_playbackNotes.size() * 0.06, 0.35, 1.0);
+        int baseHue = 0; double hueSpeed = 30.0;
+        switch (m_breathingTheme) {
+        case 1: baseHue = 200; hueSpeed = 14.0; break;
+        case 2: baseHue = 330; hueSpeed = 18.0; break;
+        case 3: baseHue = 130; hueSpeed = 12.0; break;
+        case 4: baseHue = 280; hueSpeed = 42.0; break;
+        case 5: baseHue = 160; hueSpeed = 24.0; break;
+        default: baseHue = 0; hueSpeed = 30.0; break;
+        }
+        int hue = (m_breathingTheme == 1) ? 180 + (int)std::fmod(secs * 14.0, 80.0)
+                : (m_breathingTheme == 2) ? (int)std::fmod(300 + secs * 18.0, 360.0)
+                : (m_breathingTheme == 3) ? 100 + (int)std::fmod(secs * 12.0, 60.0)
+                : (int)std::fmod(baseHue + secs * hueSpeed, 360.0);
+        QColor glow = QColor::fromHsl(hue, 85, 58);
+        glow.setAlpha(int(48 + 62 * pulse * reactive)); // bumped for visibility on dark keys
+        QLinearGradient g(0, 0, 0, height());
+        g.setColorAt(0.0, glow);
+        g.setColorAt(0.5, QColor(glow.red(), glow.green(), glow.blue(), int(glow.alpha() * 0.5)));
+        g.setColorAt(1.0, QColor(0,0,0,0));
+        painter.fillRect(rect(), g);
+        double sweep = std::fmod(secs * 0.35, 1.4) - 0.2;
+        double bx = sweep * width();
+        QLinearGradient stripe(QPointF(bx - 60, 0), QPointF(bx + 60, 0));
+        QColor stripeCol = QColor::fromHsl(hue, 90, 65);
+        stripeCol.setAlpha(int(55 * reactive));
+        stripe.setColorAt(0, QColor(0,0,0,0));
+        stripe.setColorAt(0.5, stripeCol);
+        stripe.setColorAt(1, QColor(0,0,0,0));
+        painter.fillRect(rect(), stripe);
+    }
 }
 
+bool PianoKeyboardWidget::event(QEvent *event){ if(event->type()==QEvent::TouchBegin||event->type()==QEvent::TouchUpdate||event->type()==QEvent::TouchEnd){ auto *touch=static_cast<QTouchEvent*>(event); for(auto pt: touch->points()){ int id=pt.id(); if(event->type()==QEvent::TouchEnd){ auto it=m_pressedPointNotes.find(id); if(it!=m_pressedPointNotes.end()){ emit noteReleased(it.value()); m_pressedPointNotes.remove(id);} } else { int n=noteAt(pt.position()); if(n>=0){ if(!m_pressedPointNotes.contains(id)){ m_pressedPointNotes[id]=n; emit notePressed(n,100);} else if(m_pressedPointNotes[id]!=n){ emit noteReleased(m_pressedPointNotes[id]); m_pressedPointNotes[id]=n; emit notePressed(n,100);} } } } update(); return true; } return QWidget::event(event); }
 void PianoKeyboardWidget::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton) {

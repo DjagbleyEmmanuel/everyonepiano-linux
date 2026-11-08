@@ -38,6 +38,11 @@ signals:
     void notePressed(int midiNote, int velocity);
     void noteReleased(int midiNote);
     void controllerChanged(int controller, int value);
+    void pitchBendChanged(int bend);
+    void channelPressureChanged(int pressure);
+    void polyAftertouchChanged(int note, int pressure);
+    void programChanged(int program);
+    void bankChanged(int bank);
     void connectionChanged(bool open);
     void error(const QString &message);
 

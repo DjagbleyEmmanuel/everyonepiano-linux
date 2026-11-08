@@ -14,6 +14,9 @@
 #include <vector>
 
 class QAudioSink;
+class Vst3Host;
+class QAudioSink2; // placeholder
+#include "vst3host.h"
 class QIODevice;
 class QMediaDevices;
 class QTimer;
@@ -43,13 +46,15 @@ public:
 
     // Output device selection.  An empty name means "system default".
     static QStringList outputDevices();
+    static bool jackAvailable();
+    static QString jackInfo();
     void setDeviceName(const QString &name);
     QString deviceName() const;
     QString requestedDeviceName() const { return m_requestedDevice; }
 
     // Ring-buffer depth; the device buffer adds a little more.
     static constexpr int kMinBufferMs = 30;
-    static constexpr int kDefaultBufferMs = 40;
+    static constexpr int kDefaultBufferMs = 200;
     static constexpr int kMaxBufferMs = 500;
     void setBufferDuration(int milliseconds);
     int bufferDuration() const { return m_latencyMs.load(std::memory_order_relaxed); }
@@ -78,6 +83,14 @@ public:
     void setProgram(int program);
     int program() const { return m_program.load(std::memory_order_relaxed); }
 
+    void setPitchBend(int bend);
+    void setChannelPressure(int pressure);
+    void setPolyAftertouch(int note,int pressure);
+    void setDrumKit(int kit);
+    Vst3Host* vst3Host() const { return m_vst3; }
+    void setVst3Host(Vst3Host* h) { m_vst3=h; }
+    int drumKit() const { return m_drumKit.load(std::memory_order_relaxed); }
+    void setPortamento(double ms); void setVibrato(double v);
     // Live tone shaping (decay, release, brightness, detune, reverb, echo).
     void setTone(const PianoSynth::Tone &tone);
     PianoSynth::Tone tone() const;
@@ -98,7 +111,7 @@ signals:
 
 private:
     struct Command {
-        enum Type { NoteOn, NoteOff, Sustain, AllNotesOff, Panic, Volume, Preset, Tuning, Program, Tone,
+        enum Type { NoteOn, NoteOff, Sustain, AllNotesOff, Panic, Volume, Preset, Tuning, Program, Tone, PitchBend, ChannelPressure, PolyAftertouch, DrumKit,
                     MetroOn, MetroBpm, MetroBeats, MetroReset } type = NoteOn;
         int a = 0;
         int b = 0;
@@ -133,6 +146,7 @@ private:
     std::vector<Command> m_commands;
 
     PianoSynth m_synth; // render thread only, after start()
+    Vst3Host* m_vst3 = nullptr;
     std::atomic<int> m_activeVoices{0};
     std::atomic<float> m_requestedVolume{0.85f};
     std::atomic<int> m_latencyMs{kDefaultBufferMs};
@@ -140,6 +154,8 @@ private:
     std::atomic<int> m_preset{0};
     std::atomic<double> m_tuning{440.0};
     std::atomic<int> m_program{-1};
+    std::atomic<int> m_drumKit{-1};
+    std::atomic<int> m_pitchBend{0};
     mutable QMutex m_toneMutex;
     PianoSynth::Tone m_tone;
     std::atomic<bool> m_metronomeEnabled{false};

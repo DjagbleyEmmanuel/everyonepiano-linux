@@ -21,6 +21,17 @@
 #include "version.h"
 #include "waterfallwidget.h"
 #include "waveexport.h"
+#include "chord.h"
+#include "pianoroll.h"
+#include "practice.h"
+#include "midilearn.h"
+#include "soundfont.h"
+#include "vst3host.h"
+#include "latencydialog.h"
+#include "updatechecker.h"
+#include "aipanel.h"
+#include "ai.h"
+#include "eopwriter.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -57,10 +68,14 @@
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabWidget>
+#include <QScrollArea>
+#include <QFrame>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QListWidget>
+#include <QLineEdit>
 
 #include <algorithm>
 #include <cmath>
@@ -100,11 +115,17 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("%1").arg(QString::fromLatin1(app::kName)));
     setWindowIcon(QIcon(QStringLiteral(":/icons/everyonepiano.svg")));
     setAcceptDrops(true);
-    setMinimumSize(1024, 680);
+    setMinimumSize(860, 540);
 
     m_audio = new audio::AudioEngine(this);
     m_player = new SongPlayer(m_audio, this);
     m_midi = new MidiInput(this);
+    m_practice = new PracticeManager(this);
+    m_learn = new MidiLearn(this);
+    m_sf = new SoundFontLoader(this);
+    m_vst3 = new Vst3Host(this);
+    m_audio->setVst3Host(m_vst3);
+    m_update = new UpdateChecker(this);
 
     buildUi();
     buildMenus();
@@ -148,19 +169,20 @@ void MainWindow::buildUi()
     topLayout->setSpacing(8);
 
     m_keymap = new KeyboardMapWidget;
-    m_keymap->setMinimumHeight(150);
+    m_keymap->setMinimumHeight(90);
     topLayout->addWidget(m_keymap, 1);
 
     auto *transport = new QWidget;
     auto *transportLayout = new QVBoxLayout(transport);
     transportLayout->setContentsMargins(0, 0, 0, 0);
-    transportLayout->setSpacing(6);
+    transportLayout->setSpacing(4);
 
     m_playButton = new QPushButton(QStringLiteral("\u25B6  Play"));
     m_playButton->setObjectName(QStringLiteral("PlayButton"));
     m_playButton->setToolTip(QStringLiteral("Play or pause (F5)"));
     m_playButton->setFocusPolicy(Qt::NoFocus);
     m_playButton->setMinimumWidth(112);
+    m_scaleBox = new QComboBox; m_scaleBox->setFocusPolicy(Qt::NoFocus); m_scaleBox->setToolTip("Scale highlight (keys still play piano)"); m_scaleBox->addItems({"No scale","C major","A minor","C pentatonic","C blues","D dorian","G mixolydian","F lydian"}); transportLayout->addWidget(m_scaleBox);
 
     m_recButton = new QPushButton(QStringLiteral("\u25CF  Record"));
     m_recButton->setObjectName(QStringLiteral("RecButton"));
@@ -174,44 +196,69 @@ void MainWindow::buildUi()
     m_stopButton->setFocusPolicy(Qt::NoFocus);
     m_stopButton->setMinimumWidth(112);
 
+    m_practiceToggle = new QPushButton(QStringLiteral("Practice OFF"));
+    m_practiceToggle->setObjectName(QStringLiteral("PracticeToggle"));
+    m_practiceToggle->setToolTip(QStringLiteral("Toggle practice mode (Ctrl+P) — wait-for-key, accuracy tracking"));
+    m_practiceToggle->setCheckable(true);
+    m_practiceToggle->setFocusPolicy(Qt::NoFocus);
+    m_practiceToggle->setMinimumWidth(112);
+    auto *aiButton = new QPushButton(QStringLiteral("AI Score…"));
+    connect(aiButton, &QPushButton::clicked, this, &MainWindow::openAiPanel);
+    aiButton->setObjectName(QStringLiteral("AiButton"));
+    aiButton->setToolTip(QStringLiteral("Ask an LLM for a score (LM Studio / llama.cpp / cloud)"));
+    aiButton->setFocusPolicy(Qt::NoFocus);
+    aiButton->setMinimumWidth(112);
     transportLayout->addWidget(m_playButton);
     transportLayout->addWidget(m_recButton);
     transportLayout->addWidget(m_stopButton);
+    transportLayout->addWidget(m_practiceToggle);
+    transportLayout->addWidget(aiButton);
     transportLayout->addStretch(1);
+    transport->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    transport->setMinimumHeight(0);
     topLayout->addWidget(transport, 0);
 
     root->addWidget(top, 0);
 
     // ---- Falling notes -----------------------------------------------------
     m_waterfall = new WaterfallWidget;
-    m_waterfall->setMinimumHeight(130);
+    m_waterfall->setMinimumHeight(70);
     root->addWidget(m_waterfall, 2);
 
     // ---- Piano keyboard ----------------------------------------------------
     m_piano = new PianoKeyboardWidget;
-    m_piano->setMinimumHeight(140);
+    m_piano->setMinimumHeight(100);
     m_piano->setMaximumHeight(172);
+    m_piano->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     root->addWidget(m_piano, 0);
 
     // ---- Bottom: staff, controls and song information ----------------------
+    // In a scroll area so short windows scroll instead of overlapping the piano.
+    auto *bottomScroll = new QScrollArea;
+    bottomScroll->setWidgetResizable(true);
+    bottomScroll->setFrameShape(QFrame::NoFrame);
+    bottomScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    bottomScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    root->addWidget(bottomScroll, 1);
     auto *bottom = new QWidget;
     bottom->setObjectName(QStringLiteral("BottomPanel"));
+    bottomScroll->setWidget(bottom);
     auto *bottomLayout = new QHBoxLayout(bottom);
     bottomLayout->setContentsMargins(8, 6, 8, 8);
     bottomLayout->setSpacing(8);
 
     m_staff = new StaffWidget;
-    m_staff->setMinimumWidth(300);
-    m_staff->setMinimumHeight(190);
-    bottomLayout->addWidget(m_staff, 5);
+    m_staff->setMinimumWidth(200);
+    m_staff->setMinimumHeight(120);
+    bottomLayout->addWidget(m_staff, 5); // in bottomScroll
 
     m_controls = new ControlPanel;
-    m_controls->setMinimumWidth(430);
+    m_controls->setMinimumWidth(330);
     bottomLayout->addWidget(m_controls, 4);
 
     auto *info = new QWidget;
     info->setObjectName(QStringLiteral("InfoPanel"));
-    info->setMinimumWidth(270);
+    info->setMinimumWidth(210);
     auto *infoLayout = new QVBoxLayout(info);
     infoLayout->setContentsMargins(16, 12, 16, 12);
     infoLayout->setSpacing(5);
@@ -260,7 +307,7 @@ void MainWindow::buildUi()
     infoLayout->addLayout(volumeRow);
 
     bottomLayout->addWidget(info, 3);
-    root->addWidget(bottom, 1);
+    // root->addWidget(bottom, 1);
 
     setCentralWidget(central);
 
@@ -277,6 +324,8 @@ void MainWindow::buildUi()
     m_deviceLabel = new QLabel;
     m_deviceLabel->setObjectName(QStringLiteral("PanelLabel"));
     status->addPermanentWidget(m_deviceLabel);
+    m_chordLabel = new QLabel("—"); m_chordLabel->setObjectName(QStringLiteral("PanelLabel")); status->addPermanentWidget(m_chordLabel);
+    m_practiceLabel = new QLabel(""); status->addPermanentWidget(m_practiceLabel);
     status->showMessage(QStringLiteral("Ready"));
 }
 
@@ -294,6 +343,7 @@ void MainWindow::buildMenus()
             setStatus(QStringLiteral("Loaded bundled demo — Ode to Joy"));
     });
 
+    fileMenu->addAction("Open Recent with favorites…", this, &MainWindow::openRecentWithFavorites);
     m_recentMenu = fileMenu->addMenu(QStringLiteral("Open &Recent"));
     rebuildRecentMenu();
 
@@ -336,6 +386,11 @@ void MainWindow::buildMenus()
     m_instrumentAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
     connect(m_instrumentAction, &QAction::triggered, this, &MainWindow::chooseProgram);
 
+    audioMenu->addAction("Tone presets…")->setShortcut(QKeySequence("Ctrl+Shift+T"));
+    // wire presets to TonePanel via tone action already; presets are in TonePanel
+    audioMenu->addAction("Load SoundFont / SFZ…", this, &MainWindow::loadSoundFont);
+    audioMenu->addAction("Latency calibration…", this, &MainWindow::openLatency);
+    audioMenu->addAction("MIDI Learn…", this, &MainWindow::openMidiLearn);
     audioMenu->addSeparator();
     m_metronomeAction = audioMenu->addAction(QStringLiteral("Metronome"));
     m_metronomeAction->setCheckable(true);
@@ -424,6 +479,53 @@ void MainWindow::buildMenus()
     }
 
     settingsMenu->addSeparator();
+    // Practice / View extras
+    auto *viewMenu = menuBar()->addMenu("View");
+    viewMenu->addAction("Piano Roll…", this, &MainWindow::openPianoRoll);
+    m_aiAction = viewMenu->addAction("AI Score generator…", this, &MainWindow::openAiPanel);
+    m_aiAction->setShortcut(QKeySequence("Ctrl+Shift+A"));
+    m_practiceAction = viewMenu->addAction("Practice mode (Ctrl+P)");
+    m_practiceAction->setCheckable(true);
+    m_practiceAction->setShortcut(QKeySequence("Ctrl+P"));
+    connect(m_practiceAction, &QAction::toggled, this, [this](bool on){ m_practiceToggle->setChecked(on); });
+    viewMenu->addAction("Practice options…", this, &MainWindow::openPractice);
+    viewMenu->addAction("Toggle fingering hints", this, &MainWindow::toggleFingering);
+    auto *breathSub = viewMenu->addMenu("Breathing light");
+    auto *breathToggle = breathSub->addAction("Breathing light");
+    breathToggle->setCheckable(true);
+    breathToggle->setShortcut(QKeySequence("Ctrl+Shift+B"));
+    breathToggle->setToolTip("RGB breathing glow behind the piano keys");
+    connect(breathToggle, &QAction::toggled, this, [this](bool on) {
+        m_piano->setBreathingEnabled(on);
+        QSettings().setValue("keyboard/breathingEnabled", on);
+        setStatus(on ? QStringLiteral("Breathing light ON") : QStringLiteral("Breathing light OFF"));
+    });
+    auto *themeGroup = new QActionGroup(breathSub);
+    themeGroup->setExclusive(true);
+    for (int i = 0; i < PianoKeyboardWidget::breathingThemes().size(); ++i) {
+        auto *act = breathSub->addAction(PianoKeyboardWidget::breathingThemes()[i]);
+        act->setCheckable(true);
+        act->setData(i);
+        themeGroup->addAction(act);
+    }
+    connect(themeGroup, &QActionGroup::triggered, this, [this](QAction* act) {
+        int idx = act->data().toInt();
+        m_piano->setBreathingTheme(idx);
+        QSettings().setValue("keyboard/breathingTheme", idx);
+    });
+    // Restore + group check + shortcut sync happens in loadSettings via applyOptions
+    m_breathingAction = breathToggle;
+    viewMenu->addAction("Toggle overdub", this, &MainWindow::toggleOverdub);
+    auto *scaleMenu = viewMenu->addMenu("Scale highlight");
+    scaleMenu->addAction("No scale", this, [this]{ onScaleChanged(""); });
+    scaleMenu->addAction("C major", this, [this]{ onScaleChanged("c_major"); });
+    scaleMenu->addAction("A minor", this, [this]{ onScaleChanged("a_minor"); });
+    scaleMenu->addAction("C pentatonic", this, [this]{ onScaleChanged("pent"); });
+    scaleMenu->addAction("C blues", this, [this]{ onScaleChanged("blues"); });
+    viewMenu->addSeparator();
+    viewMenu->addAction("Export theme…", this, &MainWindow::exportTheme);
+    viewMenu->addAction("Import theme…", this, &MainWindow::importTheme);
+    // Help extras
     m_showWaterfallAction = settingsMenu->addAction(QStringLiteral("Show &falling notes"));
     m_showWaterfallAction->setCheckable(true);
     m_showWaterfallAction->setChecked(true);
@@ -456,6 +558,7 @@ void MainWindow::buildMenus()
     QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("Help"));
     auto *shortcutsAction = helpMenu->addAction(QStringLiteral("&Keyboard shortcuts"));
     connect(shortcutsAction, &QAction::triggered, this, &MainWindow::showShortcuts);
+    auto *checkUpd = helpMenu->addAction("Check for updates…"); connect(checkUpd,&QAction::triggered,this,&MainWindow::checkUpdates);
     auto *aboutAction = helpMenu->addAction(QStringLiteral("&About EveryonePiano Linux"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
 }
@@ -488,6 +591,7 @@ void MainWindow::connectSignals()
     connect(m_player, &SongPlayer::positionChanged, this, &MainWindow::onPositionChanged);
     connect(m_player, &SongPlayer::playingChanged, this, &MainWindow::onPlayingChanged);
     connect(m_player, &SongPlayer::activeChanged, this, &MainWindow::onActiveChanged);
+    connect(m_player, &SongPlayer::positionChanged, this, [this](double ms){ if(m_practice && m_practice->active()) m_practice->onPosition(ms); if(m_roll) m_roll->setPosition(ms); });
     connect(m_player, &SongPlayer::finished, this, [this] {
         setStatus(QStringLiteral("Playback finished"));
     });
@@ -538,6 +642,31 @@ void MainWindow::connectSignals()
     connect(m_midi, &MidiInput::notePressed, this, &MainWindow::onMidiNotePressed);
     connect(m_midi, &MidiInput::noteReleased, this, &MainWindow::onMidiNoteReleased);
     connect(m_midi, &MidiInput::controllerChanged, this, &MainWindow::onMidiController);
+    connect(m_midi, &MidiInput::pitchBendChanged, this, [this](int v){ m_audio->setPitchBend(v); });
+    connect(m_midi, &MidiInput::channelPressureChanged, this, [this](int v){ m_audio->setChannelPressure(v); });
+    connect(m_midi, &MidiInput::polyAftertouchChanged, this, [this](int n,int v){ m_audio->setPolyAftertouch(n,v); });
+    connect(m_midi, &MidiInput::programChanged, this, [this](int prog){ m_audio->setProgram(prog); });
+    connect(m_midi, &MidiInput::bankChanged, this, [this](int){ /* bank not used for synth */ });
+    connect(m_controls, &ControlPanel::masterOctaveChanged, this, &MainWindow::onMasterOctaveChanged);
+    connect(m_controls, &ControlPanel::abSetA, this, [this](double){ requestAbSetA(m_player->positionMs()); });
+    connect(m_controls, &ControlPanel::abSetB, this, [this](double){ requestAbSetB(m_player->positionMs()); });
+    connect(m_controls, &ControlPanel::abClear, this, [this]{ m_abA=m_abB=-1; m_player->clearAbLoop(); m_controls->setAbLoop(-1,-1); });
+    if(m_scaleBox){
+        connect(m_scaleBox, &QComboBox::textActivated, this, [this](const QString& txt){ onScaleChanged(txt); setFocus(Qt::OtherFocusReason); });
+        connect(m_scaleBox, &QComboBox::activated, this, [this](int){ setFocus(Qt::OtherFocusReason); });
+    }
+    connect(m_practiceToggle, &QPushButton::toggled, this, &MainWindow::togglePractice);
+    connect(m_practice, &PracticeManager::statusChanged, this, [this](const QString& s){ if(m_practiceLabel) m_practiceLabel->setText(s); });
+    connect(m_practice, &PracticeManager::expectedNotes, this, [this](const QSet<int>& n){
+        QSet<int> transposed;
+        for(int note: n){
+            int tn = std::clamp(note + m_player->transpose() + (note < 60 ? m_player->leftOctave() : m_player->rightOctave()) * 12, 21, 108);
+            transposed.insert(tn);
+        }
+        m_piano->setScaleHighlight(transposed);
+    });
+    connect(m_update, &UpdateChecker::updateAvailable, this, [this](const QString& v, const QString& url){ QMessageBox::information(this,"Update available", QString("Version %1 is available.\n%2").arg(v,url)); });
+    connect(m_update, &UpdateChecker::upToDate, this, [this]{ setStatus("You are up to date"); });
     connect(m_midi, &MidiInput::error, this, [this](const QString &message) {
         setStatus(message);
     });
@@ -547,11 +676,11 @@ void MainWindow::connectSignals()
     });
 
     connect(m_controls, &ControlPanel::transposeChanged, this,
-            [this](int value) { m_player->setTranspose(value); });
+            [this](int value) { m_player->setTranspose(value); syncTransposeVisuals(); });
     connect(m_controls, &ControlPanel::leftOctaveChanged, this,
-            [this](int value) { m_player->setLeftOctave(value); });
+            [this](int value) { m_player->setLeftOctave(value); syncTransposeVisuals(); });
     connect(m_controls, &ControlPanel::rightOctaveChanged, this,
-            [this](int value) { m_player->setRightOctave(value); });
+            [this](int value) { m_player->setRightOctave(value); syncTransposeVisuals(); });
     connect(m_controls, &ControlPanel::leftDynamicsChanged, this,
             [this](int value) { m_player->setLeftDynamics(value); });
     connect(m_controls, &ControlPanel::rightDynamicsChanged, this,
@@ -644,7 +773,9 @@ bool MainWindow::openFile(const QString &path)
 
     m_player->setSong(m_song);
     m_staff->setSong(m_song);
+    syncTransposeVisuals();
     m_waterfall->setSong(m_song);
+    syncTransposeVisuals();
     m_waterfall->setPosition(0.0);
     m_waterfall->setVisible(m_showWaterfall);
     m_staff->setPosition(0.0);
@@ -785,6 +916,10 @@ void MainWindow::onPlayingChanged(bool playing)
 
 void MainWindow::onActiveChanged()
 {
+    QSet<int> all = m_userNotes;
+    for(int n: m_player->activeNotes()) all.insert(n);
+    QString ch = music::chordName(all);
+    if(m_chordLabel && !ch.isEmpty()) m_chordLabel->setText(ch);
     refreshHighlights();
 }
 
@@ -799,6 +934,12 @@ void MainWindow::refreshHighlights()
         scanCodes.insert(scanCode);
     m_keymap->setActiveScanCodes(scanCodes);
     m_staff->setActiveNotes(playback);
+}
+
+void MainWindow::syncTransposeVisuals()
+{
+    if (m_waterfall) m_waterfall->setTranspose(m_player->transpose(), m_player->leftOctave(), m_player->rightOctave());
+    if (m_staff) m_staff->setTranspose(m_player->transpose(), m_player->leftOctave(), m_player->rightOctave());
 }
 
 void MainWindow::rebuildPianoLabels()
@@ -848,7 +989,9 @@ void MainWindow::playUserNote(int note, int velocity, uint8_t scanCode)
 
     m_userNotes.insert(note);
     m_userScanCodes.insert(note, scanCode);
-    m_audio->noteOn(note, std::clamp(velocity, 1, 127));
+    int playNote = std::clamp(note + m_masterOctave*12, 0, 127);
+    m_audio->noteOn(playNote, std::clamp(velocity, 1, 127));
+    if(m_practice && m_practice->active()) m_practice->onUserNoteOn(note, velocity);
 
     if (m_recording)
         recordEvent(m_recordClock.elapsed(), 0x90, note,
@@ -858,11 +1001,12 @@ void MainWindow::playUserNote(int note, int velocity, uint8_t scanCode)
 
 void MainWindow::releaseUserNote(int note)
 {
+    int playNote = std::clamp(note + m_masterOctave*12, 0, 127);
     if (!m_userNotes.contains(note))
         return;
     m_userNotes.remove(note);
     const uint8_t scanCode = m_userScanCodes.take(note);
-    m_audio->noteOff(note);
+    m_audio->noteOff(playNote);
     if (m_recording)
         recordEvent(m_recordClock.elapsed(), 0x80, note, 0, scanCode);
     refreshHighlights();
@@ -911,6 +1055,7 @@ void MainWindow::toggleRecord()
     m_player->stop();
     releaseAllUserNotes();
     m_recordedEvents.clear();
+    if(m_overdub && m_song.ok()) m_recordedEvents = m_song.events;
     m_recordClock.start();
     m_recording = true;
     m_recButton->setProperty("recording", true);
@@ -1355,6 +1500,32 @@ void MainWindow::applyOptions()
     m_keymap->setHandColors(left, right);
     m_waterfall->setHandColors(left, right);
     m_staff->setHandColors(left, right);
+    // Breathing-light keyboard theme (persisted separately from app theme)
+    {
+        bool breathOn = QSettings().value("keyboard/breathingEnabled", false).toBool();
+        int breathTheme = QSettings().value("keyboard/breathingTheme", 0).toInt();
+        m_piano->setBreathingTheme(breathTheme);
+        m_piano->setBreathingEnabled(breathOn);
+        if (m_breathingAction) {
+            QSignalBlocker blocker(m_breathingAction);
+            m_breathingAction->setChecked(breathOn);
+        }
+        // Check the right theme radio in the View > Breathing light group
+        if (auto *bar = menuBar()) {
+            if (auto *vm = bar->findChild<QMenu*>(QStringLiteral("View"))) {
+                // group lives under View > Breathing light; find its action group
+                for (auto *act : vm->actions()) {
+                    if (auto *sub = act->menu()) {
+                        for (auto *ga : sub->actions()) {
+                            // radio items are those with data int and checkable
+                            if (ga->isCheckable() && ga->data().isValid() && ga->data().toInt() == breathTheme)
+                                ga->setChecked(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
     m_piano->setEffectsEnabled(m_options.effectsEnabled);
     m_piano->setOuterGlow(m_options.outerGlow);
     m_piano->setFadeOut(m_options.fadeOut);
@@ -1469,10 +1640,35 @@ void MainWindow::onMidiNoteReleased(int note)
 
 void MainWindow::onMidiController(int controller, int value)
 {
+    // MIDI Learn capture
+    if(m_learn && m_learn->isLearning()){
+        QString out; int v;
+        if(m_learn->feedController(controller,value,&out,&v)) {
+            setStatus(QString("Learned %1 -> CC %2").arg(MidiLearn::controlLabel(out),controller));
+        }
+        // fall through to apply value as well
+    }
+    // Learned mappings
+    if(m_learn){
+        for(auto it=m_learn->mappings().begin(); it!=m_learn->mappings().end(); ++it){
+            if(it.value()==controller){
+                QString id=it.key();
+                if(id=="volume") m_volume->setValue(value*200/127);
+                else if(id=="decay"){ auto tn=m_audio->tone(); tn.decayScale=0.25+value/127.0*3.75; m_audio->setTone(tn); }
+                else if(id=="release"){ auto tn=m_audio->tone(); tn.releaseMs=5+value/127.0*595; m_audio->setTone(tn); }
+                else if(id=="brightness"){ auto tn=m_audio->tone(); tn.brightness=0.3+value/127.0*1.9; m_audio->setTone(tn); }
+                else if(id=="reverb"){ auto tn=m_audio->tone(); tn.reverbMix=value/127.0; m_audio->setTone(tn); }
+                else if(id=="echo"){ auto tn=m_audio->tone(); tn.echoMix=value/127.0; m_audio->setTone(tn); }
+                else if(id=="sustain"){ auto tn=m_audio->tone(); tn.sustainLevel=value/127.0*0.95; m_audio->setTone(tn); }
+                else if(id=="modwheel"){ m_audio->setVibrato(value/127.0); }
+            }
+        }
+    }
     if (controller == 64 && m_options.midiSustain)
         m_audio->setSustain(value >= 64);
+    else if (controller == 1) // mod wheel default
+        m_audio->setVibrato(value/127.0);
     else if (controller == 120 || controller == 123)
-        // All Sound Off / All Notes Off from the controller.
         panic();
 }
 void MainWindow::updateDeviceLabel()
@@ -1583,7 +1779,7 @@ void MainWindow::loadSettings()
     m_options.deviceName = settings.value(QStringLiteral("options/deviceName"),
                                           settings.value(QStringLiteral("audio/device")).toString()).toString();
     m_options.bufferMs = std::clamp(settings.value(QStringLiteral("options/bufferMs"),
-                                                   settings.value(QStringLiteral("audio/bufferMs"), 60)).toInt(), 30, 500);
+                                                   settings.value(QStringLiteral("audio/bufferMs"), 200)).toInt(), 30, 500);
     m_options.metronome = settings.value(QStringLiteral("options/metronome"),
                                          settings.value(QStringLiteral("audio/metronome"), false)).toBool();
     m_options.metronomeBpm = std::clamp(settings.value(QStringLiteral("options/metronomeBpm"),
@@ -1679,6 +1875,7 @@ void MainWindow::loadSettings()
     m_controls->setRightOctave(rightOctave);
     m_player->setLeftOctave(leftOctave);
     m_player->setRightOctave(rightOctave);
+    syncTransposeVisuals();
 
     const int leftDynamics = std::clamp(settings.value(QStringLiteral("playback/leftDynamics"), 70).toInt(), 0, 127);
     const int rightDynamics = std::clamp(settings.value(QStringLiteral("playback/rightDynamics"), 100).toInt(), 0, 127);
@@ -1972,11 +2169,11 @@ void MainWindow::chooseProgram()
         m_audio->noteOn(60, 100);
         m_audio->noteOn(64, 100);
         m_audio->noteOn(67, 100);
-        QTimer::singleShot(700, this, [this, previous] {
+        QTimer::singleShot(700, this, [this, previous, program] {
             m_audio->noteOff(60);
             m_audio->noteOff(64);
             m_audio->noteOff(67);
-            if (previous >= 0 && m_audio->program() != previous)
+            if(program<=-1000){ m_audio->setDrumKit(-1000-program); } else if (previous >= 0 && m_audio->program() != previous)
                 m_audio->setProgram(previous);
         });
     });
@@ -1984,13 +2181,14 @@ void MainWindow::chooseProgram()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    const int program = dialog.selectedProgram();
-    if (program < 0) {
-        // A drum key map was chosen; keep the current pitched instrument.
-        setStatus(QStringLiteral("Drum maps describe percussion keys — "
-                                 "choose a sound bank program to change the instrument"));
-        return;
+    if(dialog.isDrumSelection()){
+        int kit=dialog.selectedDrumKit();
+        m_audio->setDrumKit(kit); m_audio->noteOn(36,110); m_audio->noteOn(38,110); m_audio->noteOn(42,100); QTimer::singleShot(500,this,[this]{ m_audio->noteOff(36); m_audio->noteOff(38); m_audio->noteOff(42); });
+        setStatus(QString("Drum kit: "+dialog.selectedName())); return;
     }
+    const int program = dialog.selectedProgram();
+    if (program < 0) { setStatus("Select an instrument"); return; }
+    m_audio->setDrumKit(-1);
     m_audio->setProgram(program);
     if (m_instrumentAction)
         m_instrumentAction->setText(QStringLiteral("Instrument: %1…").arg(dialog.selectedName()));
@@ -2030,12 +2228,79 @@ void MainWindow::rebuildPluginsMenu()
         empty->setEnabled(false);
     } else {
         for (const plugins::PluginInfo &plugin : found) {
+            // Checkable toggle: click again to deactivate (bypass) without
+            // unloading. The checkmark is the source of truth — piano-only
+            // when off, piano+VST3 when on.
+            const bool isCurrentVst3 = (m_vst3 && m_vst3->isLoaded() && m_vst3->activePluginName() == plugin.modulePath);
             auto *action = m_pluginsMenu->addAction(plugins::summary(plugin));
-            action->setToolTip(plugin.modulePath.isEmpty() ? plugin.directory
-                                                           : plugin.modulePath);
-            connect(action, &QAction::triggered, this, [this, plugin] {
-                PluginDialog panel(plugin, this);
-                panel.exec();
+            action->setCheckable(true);
+            action->setChecked(isCurrentVst3 && m_vst3->isActive());
+            action->setToolTip(plugin.modulePath.isEmpty() ? plugin.directory : plugin.modulePath);
+            connect(action, &QAction::triggered, this, [this, plugin, action](bool checked) {
+                if (plugin.kind == plugins::Kind::Vst3) {
+                    const bool isCurrent = m_vst3 && m_vst3->isLoaded() && m_vst3->activePluginName() == plugin.modulePath;
+                    if (isCurrent) {
+                        // Already loaded: just flip the bypass without reloading
+                        m_vst3->setActive(checked);
+                        setStatus(checked ? QStringLiteral("VST3 activated: %1").arg(plugin.name)
+                                          : QStringLiteral("VST3 deactivated (piano only): %1").arg(plugin.name));
+                    } else if (checked) {
+                        QString err;
+                        if (!m_vst3->loadPlugin(plugin.modulePath, &err)) {
+                            if (!err.isEmpty()) QMessageBox::information(this, QStringLiteral("VST3"), err);
+                            action->setChecked(false);
+                            return;
+                        }
+                        m_vst3->setActive(true);
+                        setStatus(QStringLiteral("VST3 loaded + activated: %1").arg(plugin.name));
+                    } else {
+                        m_vst3->unload();
+                        setStatus(QStringLiteral("VST3 unloaded: %1").arg(plugin.name));
+                    }
+                    rebuildPluginsMenu();
+                } else {
+                    // Non-VST3 plugins have no audio hook to bypass; show info
+                    setStatus(QStringLiteral("Plugin: %1 (no bypass — check the plugin's own panel)").arg(plugin.name));
+                    // Re-check so the toggle reflects reality (they're always "on" but inert)
+                    action->setChecked(true);
+                }
+            });
+            // (Control panel opens via the separate "Control panel…" entry below,
+            // so a single click only toggles bypass and never double-opens a dialog.)
+        }
+        // Control panel for the loaded plugin (separate entry, not the toggle)
+        if (m_vst3 && m_vst3->isLoaded()) {
+            auto *panelAction = m_pluginsMenu->addAction(QStringLiteral("Control panel…"));
+            connect(panelAction, &QAction::triggered, this, [this] {
+                QString mod = m_vst3->activePluginName();
+                for (const auto &plugin : plugins::scan(m_options.pluginDirectories))
+                    if (plugin.modulePath == mod) { PluginDialog dlg(plugin, this); dlg.exec(); return; }
+                PluginDialog dlg(plugins::PluginInfo{QStringLiteral("VST3"), {}, {}, {}, plugins::Kind::Vst3, {}, mod}, this);
+                dlg.exec();
+            });
+        }
+        // One-tap deactivate/unload for the currently loaded VST3
+        if (m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) {
+            m_pluginsMenu->addSeparator();
+            auto *disableAll = m_pluginsMenu->addAction(QStringLiteral("Deactivate loaded VST3 (piano only)"));
+            connect(disableAll, &QAction::triggered, this, [this] {
+                m_vst3->setActive(false);
+                rebuildPluginsMenu();
+                setStatus(QStringLiteral("VST3 deactivated — piano only"));
+            });
+            auto *unloadAll = m_pluginsMenu->addAction(QStringLiteral("Unload VST3 completely"));
+            connect(unloadAll, &QAction::triggered, this, [this] {
+                m_vst3->unload();
+                rebuildPluginsMenu();
+                setStatus(QStringLiteral("VST3 unloaded"));
+            });
+        } else if (m_vst3 && m_vst3->isLoaded() && !m_vst3->isActive()) {
+            m_pluginsMenu->addSeparator();
+            auto *activateAll = m_pluginsMenu->addAction(QStringLiteral("Activate deactivated VST3"));
+            connect(activateAll, &QAction::triggered, this, [this] {
+                m_vst3->setActive(true);
+                rebuildPluginsMenu();
+                setStatus(QStringLiteral("VST3 re-activated"));
             });
         }
     }
@@ -2135,4 +2400,138 @@ QString MainWindow::formatTime(double ms)
     return QStringLiteral("%1:%2")
         .arg(minutes)
         .arg(seconds, 2, 10, QLatin1Char('0'));
+}
+
+void MainWindow::openPractice(){
+    QDialog d(this); d.setWindowTitle("Practice mode");
+    auto *lay=new QVBoxLayout(&d);
+    auto *combo=new QComboBox; combo->addItems({"Both hands","Left hand","Right hand"}); lay->addWidget(combo);
+    auto *info=new QLabel("Press Play, then play the highlighted notes.\nAccuracy is tracked live."); lay->addWidget(info);
+    auto *btns=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel); lay->addWidget(btns);
+    connect(btns,&QDialogButtonBox::accepted,this,[&]{ m_practice->setSong(m_song); m_practice->setHandFilter(combo->currentIndex()); m_practice->start(); m_player->play(); d.accept(); });
+    connect(btns,&QDialogButtonBox::rejected,this,[&]{ m_practice->stop(); d.reject(); });
+    d.exec();
+}
+void MainWindow::openPianoRoll(){
+    QDialog d(this); d.setWindowTitle("Piano Roll");
+    auto *lay=new QVBoxLayout(&d);
+    PianoRollWidget *roll=new PianoRollWidget(&d);
+    roll->setSong(m_song);
+    connect(roll,&PianoRollWidget::seekRequested,this,&MainWindow::onPositionChanged);
+    lay->addWidget(roll);
+    auto *btns=new QDialogButtonBox(QDialogButtonBox::Close); connect(btns,&QDialogButtonBox::rejected,&d,&QDialog::reject); lay->addWidget(btns);
+    d.exec();
+}
+void MainWindow::openMidiLearn(){
+    QDialog d(this); d.setWindowTitle("MIDI Learn");
+    auto *lay=new QVBoxLayout(&d);
+    auto *list=new QListWidget; lay->addWidget(list);
+    for(auto &id: MidiLearn::controlIds()) list->addItem(MidiLearn::controlLabel(id) + QString("  (CC %1)").arg(m_learn->mapping(id)));
+    auto *learnBtn=new QPushButton("Learn selected");
+    lay->addWidget(learnBtn);
+    connect(learnBtn,&QPushButton::clicked,[&]{
+        if(list->currentRow()>=0){ QString id=MidiLearn::controlIds()[list->currentRow()]; m_learn->beginLearn(id); setStatus(QString("Now move a MIDI controller for %1").arg(MidiLearn::controlLabel(id))); }
+    });
+    auto *btns=new QDialogButtonBox(QDialogButtonBox::Close); connect(btns,&QDialogButtonBox::rejected,&d,&QDialog::reject); lay->addWidget(btns);
+    d.exec();
+}
+void MainWindow::openLatency(){
+    LatencyDialog d(m_audio->bufferDuration(), this);
+    if(d.exec()==QDialog::Accepted){ m_audio->setBufferDuration(d.latencyMs()); setStatus(QString("Latency %1 ms").arg(d.latencyMs())); }
+}
+void MainWindow::exportTheme(){
+    QString path=QFileDialog::getSaveFileName(this,"Export theme","","JSON (*.json)");
+    if(path.isEmpty()) return;
+    if(theme::exportTheme(m_themeName, path)) setStatus("Theme exported"); else QMessageBox::warning(this,"Export failed","Cannot export theme");
+}
+void MainWindow::importTheme(){
+    QString path=QFileDialog::getOpenFileName(this,"Import theme","","JSON (*.json)");
+    if(path.isEmpty()) return;
+    QString out; if(theme::importTheme(path,&out)) { applyTheme(out); setStatus(QString("Imported theme "+out)); } else QMessageBox::warning(this,"Import failed","Invalid theme file");
+}
+void MainWindow::openRecentWithFavorites(){
+    QDialog d(this); d.setWindowTitle("Open Recent — favorites & tags");
+    auto *lay=new QVBoxLayout(&d);
+    auto *filter=new QLineEdit; filter->setPlaceholderText("Filter…"); lay->addWidget(filter);
+    auto *list=new QListWidget; lay->addWidget(list);
+    auto refresh=[&]{
+        list->clear();
+        QSettings s; QStringList favs=s.value("favorites/files").toStringList(); QMap<QString,QString> tags;
+        s.beginGroup("favorites/tags"); for(auto &k:s.allKeys()) tags[k]=s.value(k).toString();
+        for(auto &f: m_recentFiles){ if(!filter->text().isEmpty() && !f.contains(filter->text(),Qt::CaseInsensitive)) continue;
+            QString label=QFileInfo(f).fileName();
+            if(favs.contains(f)) label="★ "+label;
+            if(tags.contains(f)) label+="  ["+tags[f]+"]";
+            auto *it=new QListWidgetItem(label); it->setData(Qt::UserRole,f); list->addItem(it);
+        }
+    };
+    refresh(); connect(filter,&QLineEdit::textChanged,[&]{ refresh(); });
+    auto *row=new QHBoxLayout;
+    auto *fav=new QPushButton("★ Favorite"); auto *tag=new QPushButton("Tag…"); auto *open=new QPushButton("Open");
+    row->addWidget(fav); row->addWidget(tag); row->addWidget(open); lay->addLayout(row);
+    connect(fav,&QPushButton::clicked,[&]{ if(auto*cur=list->currentItem()){ QSettings s; QStringList favs=s.value("favorites/files").toStringList(); QString f=cur->data(Qt::UserRole).toString(); if(favs.contains(f)) favs.removeAll(f); else favs<<f; s.setValue("favorites/files",favs); refresh(); }});
+    connect(tag,&QPushButton::clicked,[&]{ if(auto*cur=list->currentItem()){ QString f=cur->data(Qt::UserRole).toString(); bool ok; QString t=QInputDialog::getText(this,"Tag",f,QLineEdit::Normal,"",&ok); if(ok){ QSettings s; s.beginGroup("favorites/tags"); s.setValue(f,t); refresh(); }}});
+    connect(open,&QPushButton::clicked,[&]{ if(auto*cur=list->currentItem()){ openFile(cur->data(Qt::UserRole).toString()); d.accept(); }});
+    connect(list,&QListWidget::itemDoubleClicked,[&]{ if(auto*cur=list->currentItem()){ openFile(cur->data(Qt::UserRole).toString()); d.accept(); }});
+    auto *btns=new QDialogButtonBox(QDialogButtonBox::Close); connect(btns,&QDialogButtonBox::rejected,&d,&QDialog::reject); lay->addWidget(btns);
+    d.exec();
+}
+void MainWindow::loadSoundFont(){
+    QString path=QFileDialog::getOpenFileName(this,"Load SoundFont/SFZ","","SoundFont (*.sf2 *.sfz)");
+    if(path.isEmpty()) return;
+    QString err; bool ok = path.endsWith(".sfz",Qt::CaseInsensitive)? m_sf->loadSfz(path,&err) : m_sf->loadSf2(path,&err);
+    if(ok) setStatus(QString("Loaded "+path)); else QMessageBox::warning(this,"Load failed",err);
+}
+void MainWindow::checkUpdates(){ m_update->checkForUpdates(); }
+void MainWindow::toggleOverdub(){ m_overdub=!m_overdub; setStatus(m_overdub?"Overdub ON":"Overdub OFF"); }
+void MainWindow::toggleFingering(){ m_showFingering=!m_showFingering; m_piano->setShowFingering(m_showFingering); setStatus(m_showFingering?"Fingering hints on":"Fingering hints off"); }
+void MainWindow::onMasterOctaveChanged(int oct){ m_masterOctave=oct; setStatus(QString("Master octave %1").arg(oct)); }
+void MainWindow::onScaleChanged(const QString &name){
+    if(name.isEmpty() || name=="No scale"){ m_scaleId.clear(); m_piano->setScaleHighlight({}); return; }
+    QString id = name.contains("minor")?"a_minor": name.contains("pent")?"pent": name.contains("blues")?"blues": name.contains("dorian")?"dorian": name.contains("mixolyd")?"mixolyd": name.contains("lydian")?"lydian":"c_major";
+    m_scaleId=id; m_piano->setScaleHighlight(music::scaleNotes(id,60));
+}
+void MainWindow::requestAbSetA(double ms){ m_abA=ms; if(m_abB>m_abA) m_player->setAbLoop(m_abA,m_abB); m_controls->setAbLoop(m_abA,m_abB); }
+void MainWindow::requestAbSetB(double ms){ m_abB=ms; if(m_abB>m_abA) m_player->setAbLoop(m_abA,m_abB); m_controls->setAbLoop(m_abA,m_abB); }
+
+void MainWindow::togglePractice(bool on)
+{
+    if(on){
+        m_practiceToggle->setText(QStringLiteral("Practice ON"));
+        m_practice->setSong(m_song); m_practice->setHandFilter(0); m_practice->start();
+        setStatus(QStringLiteral("Practice ON — press Play and play the highlighted notes"));
+    } else {
+        m_practiceToggle->setText(QStringLiteral("Practice OFF"));
+        m_practice->stop(); setStatus(QStringLiteral("Practice OFF"));
+    }
+}
+void MainWindow::openAiPanel()
+{
+    AiPanel dlg(this);
+    QString instrument = QStringLiteral("Concert Grand (built-in piano)");
+    if(m_audio && m_audio->program()>=0) instrument = QStringLiteral("General MIDI program %1").arg(m_audio->program());
+    dlg.setContext(instrument, m_audio?m_audio->tuning():440.0, m_scaleId.isEmpty()?QStringLiteral("C major"):m_scaleId, m_player? static_cast<int>(m_player->speed()*120):120);
+    connect(&dlg, &AiPanel::playRequested, this, [this](const eop::Song& song){
+        m_song = song; m_player->setSong(song); m_staff->setSong(song); m_waterfall->setSong(song);
+        updateSongInfo(); rebuildPianoLabels(); m_player->play();
+        setStatus(QStringLiteral("Playing AI score: %1").arg(song.header.title));
+    });
+    connect(&dlg, &AiPanel::saveRequested, this, [this](const eop::Song& song){
+        QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save AI score"), QStringLiteral("ai_score.eop"), QStringLiteral("EveryonePiano (*.eop)"));
+        if(path.isEmpty()) return;
+        struct Opt{} opt; // placeholder - use default options below
+        // Use eopwriter with default options (same as recording)
+        // Reuse the recording save path helper via a simple call
+        // The writer needs options; build a minimal one
+        // We do it via a lambda that mirrors saveRecording
+        // Fallback: use writeFile with empty options struct
+        // Import eopwriter.h already included
+        // Build options from current song header
+        eop::WriteOptions wo;
+        wo.title = song.header.title; wo.author = song.header.author; wo.tempo = song.header.tempo;
+        QString error;
+        if(!eop::writeFile(path, wo, song.events, &error)) QMessageBox::warning(this, QStringLiteral("Save failed"), error);
+        else setStatus(QStringLiteral("Saved AI score to %1").arg(path));
+    });
+    dlg.exec();
 }

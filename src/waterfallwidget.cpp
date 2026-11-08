@@ -4,6 +4,7 @@
 #include "theme.h"
 
 #include <QLinearGradient>
+#include <QTimer>
 #include <QPainter>
 #include <QPainterPath>
 #include <QtMath>
@@ -78,6 +79,14 @@ void WaterfallWidget::setSong(const eop::Song &song)
     }
     std::sort(m_spans.begin(), m_spans.end(),
               [](const Span &a, const Span &b) { return a.startMs < b.startMs; });
+    update();
+}
+
+void WaterfallWidget::setTranspose(int transpose, int leftOctave, int rightOctave)
+{
+    m_transpose = transpose;
+    m_leftOctave = leftOctave;
+    m_rightOctave = rightOctave;
     update();
 }
 
@@ -164,7 +173,17 @@ void WaterfallWidget::setBackgroundImage(const QString &path, bool stretch,
 void WaterfallWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    m_cachedBackgroundSize = QSize();
+    // Do NOT rescale the background on every resize tick (SmoothTransformation
+    // of a large wallpaper is the single heaviest thing in this paint path and
+    // was starving the GUI thread during window drags, which in turn starved
+    // the audio pump -> scratches). Keep the old cached copy during the drag
+    // and rescale once, 150 ms after the last resize.
+    if (!m_bgDebounce) {
+        m_bgDebounce = new QTimer(this);
+        m_bgDebounce->setSingleShot(true);
+        connect(m_bgDebounce, &QTimer::timeout, this, [this] { m_cachedBackgroundSize = QSize(); update(); });
+    }
+    m_bgDebounce->start(150);
     update();
 }
 
@@ -242,10 +261,11 @@ void WaterfallWidget::paintEvent(QPaintEvent *)
     for (const auto &span : m_spans) {
         if (span.endMs < m_positionMs || span.startMs > m_positionMs + windowMs)
             continue;
-        const double x = keyCenter(span.note, whiteWidth);
+        const int visualNote = std::clamp(span.note + m_transpose + (span.note < 60 ? m_leftOctave : m_rightOctave) * 12, 21, 108);
+        const double x = keyCenter(visualNote, whiteWidth);
         if (x < 0.0)
             continue;
-        const bool black = keys::isBlackKey(span.note);
+        const bool black = keys::isBlackKey(visualNote);
         const double noteWidth = whiteWidth * (black ? 0.60 : 0.86);
         const double yTop = height() - (span.startMs - m_positionMs) / windowMs * height();
         const double yBottom = height() - (span.endMs - m_positionMs) / windowMs * height();
@@ -259,7 +279,7 @@ void WaterfallWidget::paintEvent(QPaintEvent *)
         if (clipped.height() < 1.0)
             continue;
 
-        const QColor base = span.note < 60 ? m_leftColor : m_rightColor;
+        const QColor base = visualNote < 60 ? m_leftColor : m_rightColor;
         QLinearGradient gradient(clipped.topLeft(), clipped.bottomLeft());
         if (m_fadeOut) {
             const int alpha = std::clamp(120 + span.velocity, 140, 255);

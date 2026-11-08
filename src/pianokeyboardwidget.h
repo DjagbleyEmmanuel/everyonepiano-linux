@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QSet>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QWidget>
 
 namespace theme {
@@ -21,6 +22,11 @@ public:
     void setPlaybackNotes(const QSet<int> &notes);
     void setNoteLabels(const QMap<int, QString> &labels);
     void setShowNoteNames(bool show);
+    void setScaleHighlight(const QSet<int> &notes);
+    void setShowFingering(bool on);
+    void setBreathingEnabled(bool on);
+    void setBreathingTheme(int theme); // 0 rainbow,1 ocean,2 sunset,3 forest,4 neon,5 aurora
+    static QStringList breathingThemes();
 
     // Keypress effect colours, one per hand.
     void setHandColors(const QColor &left, const QColor &right);
@@ -43,6 +49,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    bool event(QEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
 
@@ -59,6 +66,9 @@ private:
     QSet<int> m_playbackNotes;
     QMap<int, QString> m_labels;
     bool m_showNoteNames = true;
+    QSet<int> m_scaleNotes;
+    bool m_showFingering = false;
+    QHash<int,int> m_pressedPointNotes;
     QColor m_leftColor = QColor(74, 163, 255);
     QColor m_rightColor = QColor(232, 184, 75);
     bool m_effectsEnabled = true;
@@ -76,4 +86,8 @@ private:
     QHash<int, qreal> m_hoverLevels;
     QHash<int, qreal> m_pressLevels;
     QTimer m_animTimer;
+    bool m_breathing = false;
+    int m_breathingTheme = 0;
+    qint64 m_breathStart = 0;
+    QTimer m_breathTimer;
 };

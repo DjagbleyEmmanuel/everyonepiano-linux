@@ -19,6 +19,7 @@ public:
     explicit StaffWidget(QWidget *parent = nullptr);
 
     void setSong(const eop::Song &song);
+    void setTranspose(int transpose, int leftOctave, int rightOctave);
     void clearSong();
     void setPosition(double timeMs);
     void setPlaying(bool playing);
@@ -49,6 +50,9 @@ private:
 
     std::vector<Span> m_spans;
     QSet<int> m_activeNotes;
+    int m_transpose = 0;
+    int m_leftOctave = 0;
+    int m_rightOctave = 0;
     double m_positionMs = 0.0;
     double m_windowSeconds = 4.0;
     bool m_playing = false;

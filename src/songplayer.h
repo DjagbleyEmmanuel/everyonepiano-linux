@@ -61,6 +61,7 @@ public:
     bool rightHandEnabled() const { return m_rightEnabled; }
 
     void setLoop(bool on) { m_loop = on; }
+    void setAbLoop(double aMs,double bMs); void clearAbLoop(); bool hasAbLoop() const { return m_abA>=0 && m_abB>m_abA; } double abA() const {return m_abA;} double abB() const {return m_abB;}
     bool isLoop() const { return m_loop; }
 
     // Notes currently sounding (already transposed), for the keyboard.
@@ -127,6 +128,7 @@ private:
     bool m_rightEnabled = true;
     bool m_playing = false;
     bool m_loop = false;
+    double m_abA=-1, m_abB=-1;
 
     size_t m_nextEvent = 0;
     std::vector<LiveNote> m_live;

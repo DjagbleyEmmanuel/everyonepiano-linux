@@ -4,6 +4,8 @@
 #include "audioengine.h"
 
 #include <QFormLayout>
+#include <QComboBox>
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -70,6 +72,16 @@ TonePanel::TonePanel(audio::AudioEngine *engine, QWidget *parent)
     hint->setWordWrap(true);
     root->addWidget(hint);
 
+    m_presets = new QComboBox;
+    m_presets->setEditable(true);
+    m_presets->addItem("Custom");
+    m_presets->addItem("Concert Piano");
+    m_presets->addItem("Bright Pop");
+    m_presets->addItem("Church Organ");
+    m_presets->addItem("Dark Room");
+    m_presets->addItem("Live Stage");
+    root->addWidget(new QLabel("Tone preset"));
+    root->addWidget(m_presets);
     auto *form = new QFormLayout;
     form->setHorizontalSpacing(16);
     form->setVerticalSpacing(8);
@@ -94,6 +106,11 @@ TonePanel::TonePanel(audio::AudioEngine *engine, QWidget *parent)
                         QStringLiteral(" ms")).slider;
     m_echoFeedback = addRow(form, QStringLiteral("Echo repeats"), 0, 85, 25,
                             QStringLiteral("%")).slider;
+    m_eqLow = addRow(form, QStringLiteral("Bass"), -12, 12, 0, QStringLiteral(" dB")).slider;
+    m_eqMid = addRow(form, QStringLiteral("Mid"), -12, 12, 0, QStringLiteral(" dB")).slider;
+    m_eqHigh = addRow(form, QStringLiteral("Treble"), -12, 12, 0, QStringLiteral(" dB")).slider;
+    m_resonance = new QCheckBox("Sympathetic resonance");
+    form->addRow("", m_resonance);
 
     root->addLayout(form);
 
@@ -111,8 +128,17 @@ TonePanel::TonePanel(audio::AudioEngine *engine, QWidget *parent)
     });
     connect(test, &QPushButton::clicked, this, &TonePanel::audition);
 
+    connect(m_presets, &QComboBox::activated, this, [this](int idx){
+        if(idx==1) setTone(audio::PianoSynth::Tone{});
+        else if(idx==2){ audio::PianoSynth::Tone t; t.brightness=1.6; t.decayScale=0.8; t.reverbMix=0.2; setTone(t); }
+        else if(idx==3){ audio::PianoSynth::Tone t; t.sustainLevel=0.5; t.reverbMix=0.6; t.reverbSize=0.8; t.brightness=0.8; setTone(t); }
+        else if(idx==4){ audio::PianoSynth::Tone t; t.brightness=0.6; t.decayScale=1.5; t.reverbMix=0.4; setTone(t); }
+        else if(idx==5){ audio::PianoSynth::Tone t; t.reverbMix=0.5; t.echoMix=0.3; t.eqHigh=3; setTone(t); }
+        apply();
+    });
+    connect(m_resonance, &QCheckBox::toggled, this, [this](bool){ if(!m_updating) apply(); });
     for (QSlider *slider : {m_decay, m_release, m_sustain, m_brightness, m_detune,
-                            m_reverb, m_reverbSize, m_echo, m_echoTime, m_echoFeedback}) {
+                            m_reverb, m_reverbSize, m_echo, m_echoTime, m_echoFeedback, m_eqLow, m_eqMid, m_eqHigh}) {
         connect(slider, &QSlider::valueChanged, this, [this](int) {
             if (!m_updating)
                 apply();
@@ -135,6 +161,10 @@ audio::PianoSynth::Tone TonePanel::tone() const
     tone.echoMix = m_echo->value() / 100.0;
     tone.echoMs = m_echoTime->value();
     tone.echoFeedback = m_echoFeedback->value() / 100.0;
+    tone.eqLow = m_eqLow ? m_eqLow->value() : 0;
+    tone.eqMid = m_eqMid ? m_eqMid->value() : 0;
+    tone.eqHigh = m_eqHigh ? m_eqHigh->value() : 0;
+    tone.resonance = m_resonance ? m_resonance->isChecked() : false;
     return tone;
 }
 
@@ -151,6 +181,10 @@ void TonePanel::setTone(const audio::PianoSynth::Tone &tone)
     m_echo->setValue(qRound(tone.echoMix * 100.0));
     m_echoTime->setValue(qRound(tone.echoMs));
     m_echoFeedback->setValue(qRound(tone.echoFeedback * 100.0));
+    if(m_eqLow) m_eqLow->setValue(qRound(tone.eqLow));
+    if(m_eqMid) m_eqMid->setValue(qRound(tone.eqMid));
+    if(m_eqHigh) m_eqHigh->setValue(qRound(tone.eqHigh));
+    if(m_resonance) m_resonance->setChecked(tone.resonance);
     m_updating = false;
 }
 
