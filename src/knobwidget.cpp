@@ -90,7 +90,7 @@ void KnobWidget::paintEvent(QPaintEvent *)
     p.drawText(QRect(0, int(cy + r + 2), width(), 16), Qt::AlignHCenter, QString::number(m_value) + m_suffix);
 }
 
-void KnobWidget::mousePressEvent(QMouseEvent *e) { m_press = true; m_drag = true; m_dragStartY = e->pos().y(); m_dragStartVal = m_value; update(); }
+void KnobWidget::mousePressEvent(QMouseEvent *e) { m_press = true; m_drag = true; m_dragStartY = e->pos().y(); m_dragStartVal = m_value; grabMouse(); update(); }
 void KnobWidget::mouseMoveEvent(QMouseEvent *e)
 {
     if (m_drag) {
@@ -100,7 +100,7 @@ void KnobWidget::mouseMoveEvent(QMouseEvent *e)
         setValue(m_dragStartVal + delta);
     }
 }
-void KnobWidget::mouseReleaseEvent(QMouseEvent *) { m_press = false; m_drag = false; update(); }
+void KnobWidget::mouseReleaseEvent(QMouseEvent *) { m_press = false; m_drag = false; releaseMouse(); update(); }
 void KnobWidget::wheelEvent(QWheelEvent *e) { int d = e->angleDelta().y() > 0 ? m_step : -m_step; setValue(m_value + d); e->accept(); }
 void KnobWidget::enterEvent(QEnterEvent *e) { m_hover = true; QWidget::enterEvent(e); update(); }
-void KnobWidget::leaveEvent(QEvent *e) { m_hover = false; m_press = false; QWidget::leaveEvent(e); update(); }
+void KnobWidget::leaveEvent(QEvent *e) { m_hover = false; if (!m_drag) m_press = false; QWidget::leaveEvent(e); update(); }

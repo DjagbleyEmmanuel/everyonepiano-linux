@@ -132,6 +132,12 @@ AiPanel::AiPanel(QWidget *parent) : QDialog(parent)
         form->addRow(QStringLiteral("Model"), m_model);
         form->addRow(QStringLiteral("API key"), keyRow);
         form->addRow(QStringLiteral("Temperature"), tempRow);
+        m_maxTokens = new QSpinBox;
+        m_maxTokens->setRange(1024, 32768);
+        m_maxTokens->setSingleStep(1024);
+        m_maxTokens->setValue(8192);
+        m_maxTokens->setToolTip(QStringLiteral("Reasoning models need many tokens to think. If generation is cut off or times out, raise this."));
+        form->addRow(QStringLiteral("Max tokens"), m_maxTokens);
         lay->addLayout(form);
         lay->addStretch(1);
 
@@ -400,6 +406,7 @@ void AiPanel::saveConnectionSettings()
         st.setValue(QStringLiteral("ai/custom/") + provider + "/apiKey", m_apiKey->text());
     }
     QSettings st;
+    st.setValue("ai/maxTokens", m_maxTokens ? m_maxTokens->value() : 8192);
     st.setValue("ai/durationSec", m_duration ? m_duration->value() : 60);
     st.setValue("ai/tempoBpm", m_tempo ? m_tempo->value() : 120);
     st.setValue("ai/provider", provider);
@@ -414,6 +421,7 @@ void AiPanel::loadConnectionSettings()
     m_apiKey->setText(key);
     m_temp->setValue(int(t*100));
     QSettings st;
+    if (m_maxTokens) m_maxTokens->setValue(st.value("ai/maxTokens", 8192).toInt());
     m_duration->setValue(st.value("ai/durationSec", 60).toInt());
     if(m_customLen) m_customLen->setValue(m_duration->value());
     m_tempo->setValue(st.value("ai/tempoBpm", 120).toInt());
@@ -433,10 +441,9 @@ void AiPanel::onGenerate()
     m_client->setModel(m_model->text());
     m_client->setApiKey(m_apiKey->text());
     m_client->setTemperature(m_temp->value()/100.0);
-    // Longer scores need more tokens: ~14 tokens per note + overhead
     int secs = m_duration ? m_duration->value() : 20;
-    int approxNotes = std::max(16, int(secs * 2.2));
-    m_client->setMaxTokens(std::clamp(approxNotes * 14 + 600, 2048, 8192));
+    // User-controlled cap (reasoning models burn tokens thinking before the JSON).
+    m_client->setMaxTokens(m_maxTokens ? m_maxTokens->value() : 8192);
     saveConnectionSettings();
     if (m_prompt->toPlainText().trimmed().isEmpty()) { m_status->setText(QStringLiteral("Type a prompt first")); return; }
     AiContext ctx;

@@ -38,7 +38,7 @@ void LlmClient::setEndpoint(const QString &url) { m_endpoint = url.trimmed(); }
 void LlmClient::setModel(const QString &model) { m_model = model.trimmed(); }
 void LlmClient::setApiKey(const QString &key) { m_apiKey = key.trimmed(); }
 void LlmClient::setTemperature(double t) { m_temperature = std::clamp(t, 0.0, 2.0); }
-void LlmClient::setMaxTokens(int n) { m_maxTokens = std::clamp(n, 128, 8192); }
+void LlmClient::setMaxTokens(int n) { m_maxTokens = std::clamp(n, 128, 32768); }
 
 QString LlmClient::buildSystemPrompt(const AiContext &ctx) const
 {
@@ -102,7 +102,11 @@ void LlmClient::generate(const QString &userPrompt, const AiContext &ctx)
              ctx.instrumentName);
     // Empty endpoint or "demo" means offline.
     if (m_endpoint.trimmed().isEmpty() || m_endpoint == QStringLiteral("offline")) {
+        m_busy = true;
+        emit busyChanged(true);
         QTimer::singleShot(300, this, [this] {
+            m_busy = false;
+            emit busyChanged(false);
             eop::Song song = demoSong(m_userPrompt, m_ctx);
             // Re-serialise the demo song to the same JSON for the preview pane
             QJsonObject obj;
@@ -153,6 +157,8 @@ void LlmClient::postChat(const QString &system, const QString &user)
     m_streamBuffer.clear();
     m_streamText.clear();
     m_timedOut = false;
+    m_timeoutReason.clear();
+    m_truncated = false;
 
     QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
     m_reply = m_nam->post(req, payload);
@@ -166,14 +172,24 @@ void LlmClient::postChat(const QString &system, const QString &user)
         m_idleTimer->setSingleShot(true);
         connect(m_idleTimer, &QTimer::timeout, this, &LlmClient::onIdleTimeout);
     }
-    m_idleTimer->start(120'000); // 2 min with no bytes
-    QTimer::singleShot(600'000, this, [this] {
-        if (m_reply && m_reply->isRunning()) {
+    m_idleTimer->start(300'000); // 5 min with no bytes (reasoning models pause)
+    QNetworkReply *thisReply = m_reply; // never abort a NEWER request
+    if (!m_chatTimer) {
+        m_chatTimer = new QTimer(this);
+        m_chatTimer->setSingleShot(true);
+    }
+    m_chatTimer->stop();
+    // Replace the previous callback (lambda objects are never "unique" to Qt).
+    disconnect(m_chatTimer, nullptr, this, nullptr);
+    connect(m_chatTimer, &QTimer::timeout, this, [this, thisReply] {
+        if (thisReply && thisReply->isRunning()) {
             m_timedOut = true;
-            m_idleTimer->stop();
-            m_reply->abort();
+            m_timeoutReason = "30-minute absolute limit";
+            if (m_idleTimer) m_idleTimer->stop();
+            thisReply->abort();
         }
     });
+    m_chatTimer->start(1'800'000); // 30 min absolute cap
 }
 
 void LlmClient::onStreamReady()
@@ -196,6 +212,7 @@ void LlmClient::onIdleTimeout()
 {
     if (m_reply && m_reply->isRunning()) {
         m_timedOut = true;
+        m_timeoutReason = "5 minutes without new tokens";
         m_reply->abort();
     }
 }
@@ -204,6 +221,7 @@ void LlmClient::onFinished(QNetworkReply *reply)
 {
     if (!reply) return;
     if (m_idleTimer) m_idleTimer->stop();
+    if (m_chatTimer) m_chatTimer->stop();
     const bool wasTimeout = m_timedOut;
     m_busy = false;
     emit busyChanged(false);
@@ -211,13 +229,18 @@ void LlmClient::onFinished(QNetworkReply *reply)
         // OperationCanceledError after our own abort is the timeout path, not
         // a dead server — don't mis-report it as "is the server running?".
         if (wasTimeout || reply->error() == QNetworkReply::OperationCanceledError) {
-            QString got = QString::fromUtf8(m_streamBuffer).left(400);
+            // Show the TAIL of the stream — reasoning models spend thousands of
+            // tokens thinking, and the useful JSON is at the end.
+            QString all = QString::fromUtf8(m_streamBuffer);
+            QString got = all.length() > 800 ? all.right(800) : all;
+            const QString reason = m_timeoutReason.isEmpty()
+                ? QStringLiteral("client timeout") : m_timeoutReason;
             reply->deleteLater();
             emit error(QStringLiteral(
-                "Generation was canceled before the model finished.\n"
-                "The server was still generating (reasoning models stream for minutes), so this is a client timeout, not a dead server.\n"
-                "Tip: increase max_tokens / lower temperature, or use a faster model.\n%s\n\nPartial output so far:\n%1"
-            ).arg(got.isEmpty() ? QStringLiteral("(no tokens received yet)") : got));
+                "Generation was canceled before the model finished (%1).\n"
+                "The server was still generating — this is a client timeout, not a dead server.\n"
+                "Tips: raise Max tokens (Connection tab), lower Temperature, use a shorter Length, or pick a faster model.\n\nPartial output (tail):\n%2"
+            ).arg(reason, got.isEmpty() ? QStringLiteral("(no tokens received yet)") : got));
             return;
         }
         emit error(QStringLiteral("Network error: %1\nCheck endpoint: %2\nIs LM Studio / llama.cpp running?").arg(reply->errorString(), m_endpoint));
@@ -246,6 +269,8 @@ void LlmClient::onFinished(QNetworkReply *reply)
             auto c = chunkDoc.object().value("choices").toArray();
             if (c.isEmpty()) continue;
             auto first = c.first().toObject();
+            if (first.value("finish_reason").toString() == "length")
+                m_truncated = true;
             auto delta = first.value("delta").toObject();
             auto msg = first.value("message").toObject();
             auto pick = [](const QJsonValue &v) -> QString {
@@ -268,7 +293,8 @@ void LlmClient::onFinished(QNetworkReply *reply)
                 emit generatedSong(song, assembled);
                 return;
             }
-            emit error(QStringLiteral("Could not parse streamed AI output as a score:\n%1\n\nRaw:\n%2").arg(err, assembled.left(2000)));
+            QString hint = m_truncated ? QStringLiteral("\n\nModel output was TRUNCATED (finish_reason=length). Raise Max tokens on the Connection tab.") : QString();
+            emit error(QStringLiteral("Could not parse streamed AI output as a score:\n%1%2\n\nRaw:\n%3").arg(err, hint, assembled.right(2000)));
             return;
         }
     }
@@ -400,23 +426,32 @@ void LlmClient::testConnection()
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("EveryonePianoLinux/test"));
     if (!m_apiKey.isEmpty())
         req.setRawHeader("Authorization", ("Bearer " + m_apiKey).toUtf8());
-    auto *nam = new QNetworkAccessManager(this);
-    m_testReply = nam->get(req);
+    // Reuse the single manager; never overwrite a live reply without cleanup.
+    if (m_testReply) { m_testReply->abort(); m_testReply->deleteLater(); m_testReply = nullptr; }
+    m_testReply = m_nam->get(req);
     connect(m_testReply, &QNetworkReply::finished, this, &LlmClient::onTestFinished);
-    QTimer::singleShot(15000, this, [this] {
-        if (m_testReply && m_testReply->isRunning()) {
-            m_testReply->abort();
+    QNetworkReply *thisReply = m_testReply;
+    if (!m_testTimer) {
+        m_testTimer = new QTimer(this);
+        m_testTimer->setSingleShot(true);
+    }
+    m_testTimer->stop();
+    disconnect(m_testTimer, nullptr, this, nullptr);
+    connect(m_testTimer, &QTimer::timeout, this, [this, thisReply] {
+        if (thisReply && thisReply->isRunning()) {
+            thisReply->abort();
             emit connectionResult(false, QStringLiteral("Timed out (15 s). Is the server running at %1?").arg(m_endpoint));
-            m_testReply = nullptr;
         }
     });
+    m_testTimer->start(15'000);
 }
 
 void LlmClient::onTestFinished()
 {
     auto *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply || reply != m_testReply)
-        return;
+    if (!reply) return;
+    if (reply != m_testReply) { reply->deleteLater(); return; } // stale reply
+    if (m_testTimer) m_testTimer->stop();
     m_testReply = nullptr;
     QByteArray data = reply->readAll();
     int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -546,6 +581,8 @@ bool parseAiJson(const QString &text, eop::Song *out, QString *error)
                 if (end < 0) continue;
                 QString span = s.mid(start, end - start + 1);
                 if (!span.contains("pitch") && !span.contains("midi") && !span.contains("note")) continue;
+                // A schema example echoed in reasoning also contains pitch — skip it
+                if (span.contains("tempo_bpm") || span.contains("title")) continue;
                 auto nd = QJsonDocument::fromJson(span.toUtf8());
                 if (!nd.isObject()) continue;
                 auto nn = nd.object();

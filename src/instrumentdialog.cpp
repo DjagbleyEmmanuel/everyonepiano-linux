@@ -52,12 +52,18 @@ InstrumentDialog::InstrumentDialog(int currentProgram, bool currentIsDrums,
     layout->addWidget(m_preview);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto *clearButton = buttons->addButton(QStringLiteral("Deactivate (off)"), QDialogButtonBox::ActionRole);
+    clearButton->setToolTip(QStringLiteral("Turn off the built-in instrument (leaves external plugins alone)"));
     m_audition = buttons->addButton(QStringLiteral("Play"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
 
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_audition, &QPushButton::clicked, this, &InstrumentDialog::audition);
+    connect(clearButton, &QPushButton::clicked, this, [this] {
+        m_clearRequested = true;
+        accept();
+    });
     connect(m_bank, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &InstrumentDialog::rebuildList);
     connect(m_filter, &QLineEdit::textChanged, this, &InstrumentDialog::rebuildList);

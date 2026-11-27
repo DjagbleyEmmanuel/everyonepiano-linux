@@ -75,7 +75,11 @@ private:
     QByteArray m_streamBuffer;
     QString m_streamText;
     class QTimer *m_idleTimer = nullptr;
+    class QTimer *m_chatTimer = nullptr;
+    class QTimer *m_testTimer = nullptr;
     bool m_timedOut = false;
+    bool m_truncated = false;
+    QString m_timeoutReason;
 
     QNetworkAccessManager *m_nam = nullptr;
     QNetworkReply *m_reply = nullptr;

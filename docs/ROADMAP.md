@@ -35,3 +35,17 @@
 ## 1.3.0 additions
 - Test connection (GET /v1/models) + mock HTTP harness (`ai_mock_test`)
 - Fixed: chat reply handler used `sender()` instead of `finished(reply)` — real LLM generation silently failed (caught by mock harness)
+
+## 1.4.0 (current)
+- Full per-family GM instrument engines + filter/FM/noise models
+- Latency presets (Instant/Responsive/Stable) and audio-level meter
+- Synced RGB window glow + enhanced piano key halos
+
+## 1.4.1 (current)
+- Instrument Off mode, snake/Christmas glow modes, frame-only clipping and visibility fixes
+
+## 1.4.2 (current)
+- Glow integrated into the main frame as a clipped child widget; movement/overlay issues resolved
+
+## 1.4.3 (current)
+- Off/deactivate controls for GM instrument banks and external VST3 plugins; GM program persistence

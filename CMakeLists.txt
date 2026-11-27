@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(everyonepiano-linux
-    VERSION 1.3.0
+    VERSION 1.4.3
     DESCRIPTION "Native Linux player for Everyone Piano .eop scores"
     HOMEPAGE_URL "https://github.com/DjagbleyEmmanuel/everyonepiano-linux"
     LANGUAGES CXX)
@@ -118,6 +118,8 @@ set(EOP_LIB_SOURCES
     src/aipanel.h
     src/knobwidget.cpp
     src/knobwidget.h
+    src/windowglow.cpp
+    src/windowglow.h
     src/midiexport.cpp
     src/midiexport.h
     src/midiimport.cpp
@@ -163,6 +165,10 @@ if(EOP_BUILD_DEV_TOOLS)
     target_include_directories(export_test PRIVATE src)
     target_link_libraries(export_test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia Qt6::Svg)
+
+    add_executable(instrument_test tests/instrument_test.cpp src/pianosynth.cpp src/pianosynth.h)
+    target_include_directories(instrument_test PRIVATE src)
+    target_link_libraries(instrument_test PRIVATE Qt6::Core)
 
     add_executable(decay_test tests/decay_test.cpp src/pianosynth.cpp src/pianosynth.h)
     target_include_directories(decay_test PRIVATE src)

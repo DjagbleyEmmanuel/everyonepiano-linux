@@ -43,6 +43,7 @@ private:
     class KnobWidget *m_duration = nullptr;
     class KnobWidget *m_tempo = nullptr;
     class QSpinBox *m_customLen = nullptr;
+    class QSpinBox *m_maxTokens = nullptr;
     class QLabel *m_durationHint = nullptr;
     class QPushButton *m_genBtn = nullptr;
     class QPushButton *m_regenBtn = nullptr;

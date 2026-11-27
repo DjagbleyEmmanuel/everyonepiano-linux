@@ -162,3 +162,23 @@ See `docs/ROADMAP.md` for the full plan.
 Hit **Test connection** first to verify the endpoint (`GET /v1/models`). Type a prompt ("A cheerful 12-bar blues in C, 120 BPM"), hit **Generate**, then **Play** it on the current instrument/scale/tempo — those are injected automatically via the panel context label. **Regenerate** keeps the same prompt but bumps temperature for a new variation. The JSON preview is editable, so you can tweak pitches/times and replay. **Save .eop…** writes a playable .eop.
 
 The system prompt is locked: the model is told it is the score engine inside EveryonePiano Linux and must only return strict JSON (`title`, `tempo_bpm`, `key`, `notes` with `t/pitch/vel/dur`, 21–108, ≤8 simultaneous). It cannot wander off into lyrics or code. If no server is running, **Demo (offline)** still generates a pleasant I–V–vi–IV progression.
+
+## 1.4.0
+- Distinct instrument engines per GM family (organ drawbars, FM e-pianos/mallets, saw strings/brass/bass, reeds, flutes, synth leads/pads, plucks, noise FX) instead of one re-tuned piano
+- Response (latency) presets: Instant / Responsive / Stable (`Ctrl+Shift+L` cycle, Audio menu)
+- RGB window-frame glow synced to the rendered audio level (incl. reverb/echo tails): Off/Rainbow/Pulse/Breath/Reactive/Theme (`Ctrl+Shift+G`), intensity/thickness/speed settings
+- Richer per-key rainbow halos on the piano, brighter on sounding keys
+- VST3 lifecycle locking + correct note-off events; AI timeout/token controls; several stability fixes
+
+## 1.4.1
+- Instrument: added **None — external plugins only** so the built-in synth no longer doubles an external VSTi
+- Window glow rebuilt: Snake (futuristic runner), Christmas lights, Neon chase plus the other modes; clipped strictly to the window frame (no overlay over controls), auto re-syncs/raises so it reliably shows
+
+## 1.4.2
+- Window glow is now a child of the main window (not a separate window): no lag when moving, no drawing outside the frame, never covers other apps' close buttons; glow is clipped to a narrow band inside the window edges
+
+## 1.4.3
+- Instrument picker: **Deactivate (off)** button clears the selected GM bank/program and turns the built-in synth off, leaving external plugins alone
+- Audio menu: **Deactivate instrument (Ctrl+Shift+I)** quick off switch
+- Plugins menu: explicit **No external plugin (off)** toggle to deactivate/unload VST3
+- Selected GM programs now persist across restarts

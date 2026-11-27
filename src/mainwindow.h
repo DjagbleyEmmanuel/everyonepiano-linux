@@ -24,6 +24,7 @@ class QSlider;
 class QTimer;
 
 class ControlPanel;
+class WindowGlow;
 class PianoRollWidget;
 class PracticeManager;
 class MidiLearn;
@@ -76,6 +77,8 @@ private slots:
     void toggleMetronome();
     void openPluginsFolder();
     void chooseProgram();
+    void deactivateInstrument();
+    void updateInstrumentAction();
     void showTonePanel();
     void installPluginArchive();
     void toggleLoop();
@@ -85,6 +88,10 @@ private slots:
     void openPianoRoll();
     void openMidiLearn();
     void openLatency();
+    void cycleLatencyProfile();
+    void applyLatencyProfile(int index);
+    void applyGlowSettings();
+    void openGlowSettings();
     void exportTheme();
     void importTheme();
     void openRecentWithFavorites();
@@ -173,8 +180,12 @@ private:
     QAction *m_sustainRightAction = nullptr;
     QAction *m_metronomeAction = nullptr;
     QAction *m_instrumentAction = nullptr;
+    QAction *m_deactivateInstrumentAction = nullptr;
     QAction *m_loopAction = nullptr;
     QAction *m_breathingAction = nullptr;
+    QActionGroup *m_latencyGroup = nullptr;
+    QAction *m_glowToggle = nullptr;
+    QActionGroup *m_glowGroup = nullptr;
     QAction *m_deviceInfoAction = nullptr;
     QActionGroup *m_themeGroup = nullptr;
 
@@ -199,6 +210,7 @@ private:
 
     QSet<int> m_userNotes;
     QHash<int, uint8_t> m_userScanCodes;
+    QHash<int, int> m_userPlayedNotes;  // original note -> pitch actually sent to synth
     QHash<int, int> m_pressedKeyNotes;  // Qt::Key -> MIDI note it started
     QHash<int, uint8_t> m_pressedKeyScanCodes; // Qt::Key -> scan code it started
 
@@ -213,6 +225,7 @@ private:
     SoundFontLoader *m_sf = nullptr;
     Vst3Host *m_vst3 = nullptr;
     UpdateChecker *m_update = nullptr;
+    WindowGlow *m_glow = nullptr;
     QLabel *m_chordLabel = nullptr;
     QLabel *m_practiceLabel = nullptr;
     QComboBox *m_scaleBox = nullptr;

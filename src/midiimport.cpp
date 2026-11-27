@@ -355,7 +355,7 @@ bool parseFile(const QString &path, eop::Song &song, QString *error)
     }
     std::sort(out.begin(), out.end(), [](const eop::NoteEvent &a, const eop::NoteEvent &b) {
         if (a.timeMs != b.timeMs) return a.timeMs < b.timeMs;
-        return a.status > b.status; // offs before ons at the same instant
+        return a.status < b.status; // off (0x80) before on (0x90) at same instant
     });
 
     // Give every note a computer-key scan code so the on-screen key map lights

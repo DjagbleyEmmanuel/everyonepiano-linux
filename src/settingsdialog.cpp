@@ -265,9 +265,12 @@ void SettingsDialog::buildInstrumentPage()
     auto *form = new QFormLayout;
     form->setSpacing(10);
     m_preset = new QComboBox;
+    m_preset->addItem(QStringLiteral("None — external plugins only"), -2);
+    m_preset->setToolTip(QStringLiteral("Turn off the built-in synthesizer so an external VSTi isn't doubled"));
     for (int i = 0; i < 4; ++i)
         m_preset->addItem(audio::PianoSynth::presetName(static_cast<audio::PianoSynth::Preset>(i)), i);
-    m_preset->setCurrentIndex(qBound(0, m_settings.preset, m_preset->count() - 1));
+    const int idx = m_preset->findData(m_settings.preset);
+    m_preset->setCurrentIndex(idx < 0 ? 0 : idx);
     form->addRow(QStringLiteral("Instrument"), m_preset);
 
     m_tuning = new QDoubleSpinBox;

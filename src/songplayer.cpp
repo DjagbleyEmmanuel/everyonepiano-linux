@@ -111,7 +111,6 @@ void SongPlayer::seek(double ms)
         m_clock.restart();
     }
 
-    m_live.clear();
     rebuildActiveAt(target, m_playing);
     emit positionChanged(target);
 }
@@ -335,6 +334,11 @@ void SongPlayer::releaseAll()
 
 void SongPlayer::rebuildActiveAt(double ms, bool sound)
 {
+    // Any note that was sounding before the rebuild belongs to the old pitch
+    // set (transpose/octave/hands/seek changes it). Release them first or they
+    // keep ringing with no matching note-off.
+    if (sound && m_audio && !m_live.empty())
+        releaseAll();
     std::vector<LiveNote> state;
     for (const auto &event : m_song.events) {
         if (event.timeMs >= ms)

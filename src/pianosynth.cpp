@@ -35,10 +35,10 @@ inline float lookupSine(float phase)
 {
     if (!std::isfinite(phase))
         return 0.0f;
-    if (phase < 0.0f)
-        phase = 0.0f;
-    if (phase >= 1.0f)
-        phase = 0.0f;
+    // Wrap the phase — FM and vibrato routinely push it outside [0,1).
+    // Clamping to 0 produced hard discontinuities (clicks) and killed sidebands.
+    phase = phase - std::floor(phase);
+    if (phase < 0.0f) phase += 1.0f;
     const float pos = phase * kTableSize;
     int index = static_cast<int>(pos);
     if (index < 0)
@@ -52,11 +52,54 @@ inline float lookupSine(float phase)
     return a + (b - a) * fraction;
 }
 
+inline float waveSaw(float phase)
+{
+    return 2.0f * phase - 1.0f;
+}
+inline float waveSquare(float phase)
+{
+    const float s = std::sin(6.28318530718f * phase);
+    return std::tanh(3.0f * s);
+}
+inline float wavePulse(float phase)
+{
+    const float s = std::sin(6.28318530718f * phase);
+    return std::tanh(4.0f * s) * (phase < 0.35f ? 1.0f : 0.75f);
+}
+inline float waveTriangle(float phase)
+{
+    return 1.0f - 4.0f * std::fabs(phase - 0.5f);
+}
+
 } // namespace
 
 const float *PianoSynth::sineTable()
 {
     return sineTableData();
+}
+
+float PianoSynth::lookupWave(float phase, int engine, const PianoSynth::Voice &voice)
+{
+    switch (engine) {
+    case 1: { // FM electric piano / bell
+        const float mod = std::sin(kTwoPi * phase * voice.fmRatio);
+        return lookupSine(phase + voice.fmDepth * mod);
+    }
+    case 2: return lookupSine(phase); // organ drawbars are sine partials
+    case 3: return waveTriangle(phase) * 0.8f + lookupSine(phase) * 0.2f; // pluck
+    case 4: case 6: return waveSaw(phase);       // bass / brass
+    case 5: return waveSaw(phase) * 0.85f + waveTriangle(phase) * 0.15f; // strings
+    case 7: case 9: return waveSquare(phase);    // reed / synth lead
+    case 8: return waveTriangle(phase) * 0.7f + lookupSine(phase) * 0.3f; // flute
+    case 10: return waveTriangle(phase);         // pad
+    case 11: { // mallet / metallic
+        const float mod = std::sin(kTwoPi * phase * voice.fmRatio);
+        return lookupSine(phase + voice.fmDepth * mod) * 0.85f;
+    }
+    case 12: return waveTriangle(phase);         // ethnic pluck
+    case 13: return lookupSine(phase) * 0.5f;    // noise added separately
+    default: return lookupSine(phase);           // piano: additive partials
+    }
 }
 
 PianoSynth::PianoSynth(int sampleRate)
@@ -442,6 +485,52 @@ void PianoSynth::noteOn(int midiNote, int velocity)
         break;
     }
 
+    // ---- Per-instrument synthesis engine ----------------------------------
+    // Every GM family now uses a genuinely different oscillator/filter model
+    // instead of re-tuning the same additive piano.
+    int engine = 0;
+    float filterBase = 0.0f;
+    float filterSweep = 0.0f;
+    float fmRatio = 2.0f;
+    float fmDepth = 0.0f;
+    float noiseMix = 0.0f;
+    if (m_program >= 0) {
+        const int family = m_program / 8;
+        const int v = m_program % 8;
+        switch (family) {
+        case 0:  engine = (m_program == 4 || m_program == 5) ? 1 : 0;
+                 if (engine == 1) { fmRatio = 2.0f + v * 0.25f; fmDepth = 0.7f; }
+                 break;
+        case 1:  engine = 11; fmRatio = 3.0f + v * 0.5f; fmDepth = 2.2f; break;
+        case 2:  engine = 2; break;
+        case 3:  engine = 3; filterBase = 0.22f; break;
+        case 4:  engine = 4; filterBase = 0.30f + v * 0.02f; break;
+        case 5:  engine = 5; filterBase = 0.20f + v * 0.03f; attackSeconds = 0.08f; break;
+        case 6:  engine = 5; filterBase = 0.26f; attackSeconds = 0.12f; break;
+        case 7:  engine = 6; filterBase = 0.14f; filterSweep = 0.0025f; break;
+        case 8:  engine = 7; filterBase = 0.18f; break;
+        case 9:  engine = 8; noiseMix = 0.035f; break;
+        case 10: engine = 9; filterBase = 0.20f; break;
+        case 11: engine = 10; filterBase = 0.16f; attackSeconds = 0.15f; break;
+        case 12: engine = 9; filterBase = 0.24f; break;
+        case 13: engine = 12; filterBase = 0.25f; break;
+        case 14: engine = 11; fmRatio = 4.0f; fmDepth = 3.0f; break;
+        default: engine = 13; noiseMix = 0.18f; break;
+        }
+    } else {
+        switch (m_preset) {
+        case Preset::ElectricPiano: engine = 1; fmRatio = 2.0f; fmDepth = 0.8f; break;
+        default: engine = 0; break;
+        }
+    }
+    voice->waveEngine = engine;
+    voice->filterCoeff = filterBase;
+    voice->filterSweep = filterSweep;
+    voice->fmRatio = fmRatio;
+    voice->fmDepth = fmDepth;
+    voice->noiseMix = noiseMix;
+    voice->filterState = 0.0f;
+
     voice->noiseEnvelope = static_cast<float>((0.06 + 0.10 * voice->velocity) * noiseLevel);
     voice->noiseDecay = 0.9965f;
 
@@ -483,8 +572,22 @@ void PianoSynth::noteOn(int midiNote, int velocity)
             voice->partialDecay[h] = 1.0f;
             continue;
         }
+        // Non-additive engines use one rich oscillator waveform; only the
+        // piano and organ keep their additive partial series.
+        if (engine != 0 && engine != 2) {
+            voice->phaseInc[h] = static_cast<float>(voice->baseFrequency / sampleRate);
+            voice->partialGain[h] = h == 0 ? 1.0f : 0.0f;
+            voice->partialPeak[h] = h == 0 ? 1.0f : 0.0f;
+            voice->partialDecay[h] = 1.0f;
+            continue;
+        }
+        double drawbar = 1.0;
+        if (engine == 2) {
+            static const double kDrawbars[8] = {8, 8, 6, 6, 4, 4, 3, 3};
+            drawbar = kDrawbars[h] / 8.0;
+        }
         voice->phaseInc[h] = static_cast<float>(frequency / sampleRate);
-        double gain = std::pow(harmonic, -gainExponent);
+        double gain = std::pow(harmonic, -gainExponent) * drawbar;
         if (oddOnly && (h % 2) == 1)
             gain *= 0.14;
         if (tilt > 0.0)
@@ -632,7 +735,7 @@ void PianoSynth::render(float *interleavedStereo, int frames)
                 // "hold while pressed" floor keeps the note alive.
                 if (gain < 1e-5f && !holding)
                     break;
-                sample += lookupSine(voice.phase[h]) * gain;
+                sample += lookupWave(voice.phase[h], voice.waveEngine, voice) * gain;
                 // With a sustain floor the harmonics are kept from decaying to
                 // nothing, so a held key keeps sounding until it is released.
                 if (holding)
@@ -646,6 +749,15 @@ void PianoSynth::render(float *interleavedStereo, int frames)
                 voice.phase[h] = phase;
             }
 
+            // One-pole low-pass: gives strings/brass/bass their own colour.
+            if (voice.filterCoeff > 0.0f || voice.filterSweep > 0.0f) {
+                const float coeff = std::clamp(voice.filterCoeff + voice.filterSweep * float(voice.age), 0.01f, 0.85f);
+                voice.filterState += coeff * (sample - voice.filterState);
+                sample = voice.filterState;
+            }
+            // Breath / effects noise (flutes, synth FX) — not just hammer noise.
+            if (voice.noiseMix > 0.0f)
+                sample += noise(voice) * voice.noiseMix * envelope;
             // Hammer noise, gone within ~25 ms.
             if (voice.noiseEnvelope > 0.0001f) {
                 sample += noise(voice) * voice.noiseEnvelope;

@@ -54,10 +54,18 @@ public:
 
     // Ring-buffer depth; the device buffer adds a little more.
     static constexpr int kMinBufferMs = 30;
-    static constexpr int kDefaultBufferMs = 200;
+    static constexpr int kDefaultBufferMs = 80;
     static constexpr int kMaxBufferMs = 500;
+
+    // Response presets: Instant is for live keyboard playing, Stable for
+    // score playback / window resizing. Changing one restarts the sink once.
+    enum class LatencyProfile { Instant, Responsive, Stable, Custom };
+    void setLatencyProfile(LatencyProfile profile);
+    LatencyProfile latencyProfile() const { return m_profile; }
+    static QString latencyProfileName(LatencyProfile p);
     void setBufferDuration(int milliseconds);
     int bufferDuration() const { return m_latencyMs.load(std::memory_order_relaxed); }
+    int deviceBufferMs() const { return m_deviceBufferMs.load(std::memory_order_relaxed); }
 
     void noteOn(int midiNote, int velocity);
     void noteOff(int midiNote);
@@ -71,6 +79,9 @@ public:
 
     // Frames the device wanted that were not finished in time.
     qint64 dropouts() const { return m_underruns.load(std::memory_order_relaxed); }
+    // Smoothed instantaneous output level (0..1) including effect tails —
+    // drives the reactive window glow and key lights.
+    float outputLevel() const { return m_outputLevel.load(std::memory_order_relaxed); }
     qint64 processedUsecs() const;
 
     // Instrument voicing.
@@ -82,6 +93,9 @@ public:
     // General MIDI program (0..127); -1 selects the built-in preset instead.
     void setProgram(int program);
     int program() const { return m_program.load(std::memory_order_relaxed); }
+    // Built-in synth on/off. Off = external VSTi/plugins only (no doubling).
+    void setSynthEnabled(bool on);
+    bool synthEnabled() const { return m_synthEnabled.load(std::memory_order_relaxed); }
 
     void setPitchBend(int bend);
     void setChannelPressure(int pressure);
@@ -112,7 +126,7 @@ signals:
 private:
     struct Command {
         enum Type { NoteOn, NoteOff, Sustain, AllNotesOff, Panic, Volume, Preset, Tuning, Program, Tone, PitchBend, ChannelPressure, PolyAftertouch, DrumKit,
-                    MetroOn, MetroBpm, MetroBeats, MetroReset } type = NoteOn;
+                    SynthEnabled, MetroOn, MetroBpm, MetroBeats, MetroReset } type = NoteOn;
         int a = 0;
         int b = 0;
         float f = 0.0f;
@@ -126,9 +140,11 @@ private:
     void prefill();
     void pump();
     uint32_t bufferedFrames() const;
+    uint32_t ringTargetFor(int sampleRate) const;
     void convert(const float *stereo, int frames, char *out);
     void mixMetronome(float *stereo, int frames);
     void scheduleEnsureRunning();
+    void applySinkBuffer();
 
     static constexpr uint32_t kRingFrames = 1u << 15; // 32768 frames ~ 0.74 s
     static constexpr uint32_t kRingMask = kRingFrames - 1;
@@ -138,6 +154,7 @@ private:
     alignas(64) std::atomic<uint32_t> m_writeFrame{0};
     alignas(64) std::atomic<uint32_t> m_readFrame{0};
     std::atomic<qint64> m_underruns{0};
+    std::atomic<float> m_outputLevel{0.0f};
 
     std::thread m_renderThread;
     std::atomic<bool> m_renderRunning{false};
@@ -150,10 +167,13 @@ private:
     std::atomic<int> m_activeVoices{0};
     std::atomic<float> m_requestedVolume{0.85f};
     std::atomic<int> m_latencyMs{kDefaultBufferMs};
+    std::atomic<int> m_deviceBufferMs{60};
+    LatencyProfile m_profile = LatencyProfile::Responsive;
 
     std::atomic<int> m_preset{0};
     std::atomic<double> m_tuning{440.0};
     std::atomic<int> m_program{-1};
+    std::atomic<bool> m_synthEnabled{true};
     std::atomic<int> m_drumKit{-1};
     std::atomic<int> m_pitchBend{0};
     mutable QMutex m_toneMutex;

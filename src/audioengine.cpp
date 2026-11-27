@@ -106,6 +106,7 @@ bool AudioEngine::openSink()
 
     m_format = format;
     m_synth.setSampleRate(format.sampleRate());
+    if (m_vst3) m_vst3->setSampleRate(format.sampleRate());
     m_synth.setPreset(static_cast<PianoSynth::Preset>(
         std::clamp(m_preset.load(std::memory_order_relaxed), 0, 3)));
     m_synth.setTuning(m_tuning.load(std::memory_order_relaxed));
@@ -283,6 +284,38 @@ void AudioEngine::setBufferDuration(int milliseconds)
     m_latencyMs.store(clamped, std::memory_order_relaxed);
 }
 
+QString AudioEngine::latencyProfileName(LatencyProfile p)
+{
+    switch (p) {
+    case LatencyProfile::Instant: return QStringLiteral("Instant (live keys)");
+    case LatencyProfile::Responsive: return QStringLiteral("Responsive");
+    case LatencyProfile::Stable: return QStringLiteral("Stable (scores/resize)");
+    default: return QStringLiteral("Custom");
+    }
+}
+
+void AudioEngine::setLatencyProfile(LatencyProfile profile)
+{
+    // No early return: applyOptions() re-applies the saved profile at startup
+    // and must (re)set both ring and device buffers even if the enum matches.
+    m_profile = profile;
+    int deviceMs = 60;
+    int ringMs = 80;
+    switch (profile) {
+    case LatencyProfile::Instant: deviceMs = 30; ringMs = 30; break;
+    case LatencyProfile::Responsive: deviceMs = 60; ringMs = 80; break;
+    case LatencyProfile::Stable: deviceMs = 500; ringMs = 200; break;
+    default: return;
+    }
+    const bool deviceChanged = m_deviceBufferMs.load(std::memory_order_relaxed) != deviceMs;
+    m_deviceBufferMs.store(deviceMs, std::memory_order_relaxed);
+    m_latencyMs.store(ringMs, std::memory_order_relaxed);
+    // ring changes are picked up by the render thread; a device-buffer change
+    // requires re-opening the sink (one short restart, user-initiated).
+    if (deviceChanged && m_wantRunning)
+        start();
+}
+
 void AudioEngine::push(Command command)
 {
     QMutexLocker locker(&m_commandMutex);
@@ -302,11 +335,11 @@ void AudioEngine::applyCommands()
     for (const Command &command : pending) {
         switch (command.type) {
         case Command::NoteOn:
-            m_synth.noteOn(command.a, command.b);
+            if (synthEnabled()) m_synth.noteOn(command.a, command.b);
             if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->noteOn(command.a, command.b);
             break;
         case Command::NoteOff:
-            m_synth.noteOff(command.a);
+            if (synthEnabled()) m_synth.noteOff(command.a);
             if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->noteOff(command.a);
             break;
         case Command::Sustain:
@@ -367,11 +400,22 @@ uint32_t AudioEngine::bufferedFrames() const
     return write - read;
 }
 
+uint32_t AudioEngine::ringTargetFor(int sampleRate) const
+{
+    // The ring is 32768 frames; at 96 kHz a 500 ms target is 48000 frames and
+    // would wrap over unread frames, corrupting playback. Never exceed it.
+    const long long wanted = static_cast<long long>(m_latencyMs.load(std::memory_order_relaxed))
+                             * sampleRate / 1000;
+    return static_cast<uint32_t>(std::clamp<long long>(
+        std::max<long long>(kBlockFrames, wanted),
+        kBlockFrames,
+        static_cast<long long>(kRingFrames - kBlockFrames - 1)));
+}
+
 void AudioEngine::prefill()
 {
     const int sampleRate = m_synth.sampleRate() > 0 ? m_synth.sampleRate() : 44100;
-    const uint32_t target = static_cast<uint32_t>(
-        std::max<long long>(kBlockFrames, static_cast<long long>(m_latencyMs.load(std::memory_order_relaxed)) * sampleRate / 1000));
+    const uint32_t target = ringTargetFor(sampleRate);
     while (bufferedFrames() + kBlockFrames <= target) {
         m_synth.render(m_renderBlock.data(), kBlockFrames);
         mixMetronome(m_renderBlock.data(), kBlockFrames);
@@ -398,13 +442,26 @@ void AudioEngine::renderLoop()
         applyCommands();
 
         const int sampleRate = m_synth.sampleRate() > 0 ? m_synth.sampleRate() : 44100;
-        const uint32_t target = static_cast<uint32_t>(
-            std::max<long long>(blockFrames, static_cast<long long>(m_latencyMs.load(std::memory_order_relaxed)) * sampleRate / 1000));
+        const uint32_t target = ringTargetFor(sampleRate);
 
         if (bufferedFrames() + static_cast<uint32_t>(blockFrames) <= target) {
-            m_synth.render(m_renderBlock.data(), blockFrames);
+            if (synthEnabled())
+                m_synth.render(m_renderBlock.data(), blockFrames);
+            else
+                std::memset(m_renderBlock.data(), 0,
+                            static_cast<size_t>(blockFrames) * 2 * sizeof(float));
             if(m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) m_vst3->process(m_renderBlock.data(), blockFrames, sampleRate);
             mixMetronome(m_renderBlock.data(), blockFrames);
+            // Instantaneous level (includes reverb/echo tails) for reactive lights.
+            {
+                double sum = 0.0;
+                for (int i = 0; i < blockFrames; ++i)
+                    sum += std::fabs(m_renderBlock[static_cast<size_t>(i) * 2])
+                         + std::fabs(m_renderBlock[static_cast<size_t>(i) * 2 + 1]);
+                const float level = std::clamp(float(sum / (blockFrames * 2) * 3.0), 0.0f, 1.0f);
+                float prev = m_outputLevel.load(std::memory_order_relaxed);
+                m_outputLevel.store(std::max(level, prev * 0.985f), std::memory_order_relaxed);
+            }
 
             const uint32_t write = m_writeFrame.load(std::memory_order_relaxed);
             for (int i = 0; i < blockFrames; ++i) {
@@ -587,6 +644,12 @@ PianoSynth::Tone AudioEngine::tone() const
 {
     QMutexLocker locker(&m_toneMutex);
     return m_tone;
+}
+
+void AudioEngine::setSynthEnabled(bool on)
+{
+    m_synthEnabled.store(on, std::memory_order_relaxed);
+    Command c; c.type = Command::SynthEnabled; c.a = on ? 1 : 0; push(c);
 }
 
 void AudioEngine::setPitchBend(int bend){ Command c; c.type=Command::PitchBend; c.a=bend; push(c); }

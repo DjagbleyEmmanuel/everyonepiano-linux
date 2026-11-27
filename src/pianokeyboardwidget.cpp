@@ -524,6 +524,26 @@ void PianoKeyboardWidget::paintEvent(QPaintEvent *)
         stripe.setColorAt(0.5, stripeCol);
         stripe.setColorAt(1, QColor(0,0,0,0));
         painter.fillRect(rect(), stripe);
+
+        // Per-key rainbow halo: every key gets its own hue, and sounding keys
+        // light up brighter (in sync with the note/echo tail via playLevels).
+        for (int note = kFirstNote; note <= kLastNote; ++note) {
+            bool sounding = m_playbackNotes.contains(note) || m_userNotes.contains(note);
+            qreal level = m_effectsEnabled && m_fadeOut
+                ? m_playLevels.value(note, sounding ? 1.0 : 0.0)
+                : (sounding ? 1.0 : 0.0);
+            if (level < 0.02 && !m_hoverLevels.contains(note)) continue;
+            const QRectF r = keyRect(note);
+            const int noteHue = int(std::fmod(hue + (note - kFirstNote) * 3.1, 360.0));
+            QColor keyGlow = QColor::fromHsl(noteHue, 95, 62);
+            keyGlow.setAlpha(int((sounding ? 26 + 95 * level : 18) * reactive));
+            QLinearGradient kg(r.topLeft(), r.bottomLeft());
+            kg.setColorAt(0.0, keyGlow);
+            kg.setColorAt(0.6, QColor(keyGlow.red(), keyGlow.green(), keyGlow.blue(),
+                                      int(keyGlow.alpha() * 0.35)));
+            kg.setColorAt(1.0, QColor(0, 0, 0, 0));
+            painter.fillRect(r.adjusted(1, 0, -1, -2), kg);
+        }
     }
 }
 

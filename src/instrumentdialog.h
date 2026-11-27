@@ -20,6 +20,7 @@ public:
     bool isDrumSelection() const;
     int selectedDrumKit() const;
     QString selectedName() const;
+    bool clearRequested() const { return m_clearRequested; }
 
 signals:
     void previewRequested(int program);
@@ -34,4 +35,5 @@ private:
     QTreeWidget *m_list = nullptr;
     QLabel *m_preview = nullptr;
     QPushButton *m_audition = nullptr;
+    bool m_clearRequested = false;
 };

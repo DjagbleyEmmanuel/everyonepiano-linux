@@ -29,6 +29,7 @@
 #include "vst3host.h"
 #include "latencydialog.h"
 #include "updatechecker.h"
+#include "windowglow.h"
 #include "aipanel.h"
 #include "ai.h"
 #include "eopwriter.h"
@@ -128,6 +129,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_update = new UpdateChecker(this);
 
     buildUi();
+    m_glow = new WindowGlow(this, m_audio, this);
     buildMenus();
     buildShortcuts();
     connectSignals();
@@ -385,10 +387,31 @@ void MainWindow::buildMenus()
     m_instrumentAction = audioMenu->addAction(QStringLiteral("Instrument…"));
     m_instrumentAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
     connect(m_instrumentAction, &QAction::triggered, this, &MainWindow::chooseProgram);
+    m_deactivateInstrumentAction = audioMenu->addAction(QStringLiteral("Deactivate instrument (off)"));
+    m_deactivateInstrumentAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+I")));
+    m_deactivateInstrumentAction->setToolTip(QStringLiteral("Turn off the built-in instrument so external VSTi/plugins aren't doubled"));
+    connect(m_deactivateInstrumentAction, &QAction::triggered, this, &MainWindow::deactivateInstrument);
 
     audioMenu->addAction("Tone presets…")->setShortcut(QKeySequence("Ctrl+Shift+T"));
     // wire presets to TonePanel via tone action already; presets are in TonePanel
     audioMenu->addAction("Load SoundFont / SFZ…", this, &MainWindow::loadSoundFont);
+    auto *responseMenu = audioMenu->addMenu(QStringLiteral("Response (latency)"));
+    responseMenu->setToolTip(QStringLiteral("Instant gives the fastest keyboard response; Stable avoids glitches while resizing"));
+    m_latencyGroup = new QActionGroup(responseMenu);
+    m_latencyGroup->setExclusive(true);
+    for (int i = 0; i < 3; ++i) {
+        auto *act = responseMenu->addAction(audio::AudioEngine::latencyProfileName(
+            static_cast<audio::AudioEngine::LatencyProfile>(i)));
+        act->setCheckable(true);
+        act->setData(i);
+        m_latencyGroup->addAction(act);
+    }
+    connect(m_latencyGroup, &QActionGroup::triggered, this, [this](QAction *act) {
+        applyLatencyProfile(act->data().toInt());
+    });
+    auto *cycleAct = audioMenu->addAction(QStringLiteral("Cycle response (Ctrl+Shift+L)"));
+    cycleAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+    connect(cycleAct, &QAction::triggered, this, &MainWindow::cycleLatencyProfile);
     audioMenu->addAction("Latency calibration…", this, &MainWindow::openLatency);
     audioMenu->addAction("MIDI Learn…", this, &MainWindow::openMidiLearn);
     audioMenu->addSeparator();
@@ -515,6 +538,31 @@ void MainWindow::buildMenus()
     });
     // Restore + group check + shortcut sync happens in loadSettings via applyOptions
     m_breathingAction = breathToggle;
+
+    // ---- Window frame glow ------------------------------------------------
+    auto *glowMenu = viewMenu->addMenu("Window glow");
+    m_glowToggle = glowMenu->addAction("Window frame glow");
+    m_glowToggle->setCheckable(true);
+    m_glowToggle->setShortcut(QKeySequence("Ctrl+Shift+G"));
+    m_glowToggle->setToolTip("Animated RGB glow around the app window, synced to the sound");
+    m_glowGroup = new QActionGroup(glowMenu);
+    m_glowGroup->setExclusive(true);
+    const QStringList glowModes = WindowGlow::modeNames();
+    for (int i = 0; i < glowModes.size(); ++i) {
+        auto *act = glowMenu->addAction(glowModes[i]);
+        act->setCheckable(true);
+        act->setData(i);
+        m_glowGroup->addAction(act);
+    }
+    connect(m_glowGroup, &QActionGroup::triggered, this, [this](QAction *act) {
+        QSettings().setValue("glow/mode", act->data().toInt());
+        applyGlowSettings();
+    });
+    connect(m_glowToggle, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("glow/enabled", on);
+        applyGlowSettings();
+    });
+    glowMenu->addAction("Glow settings…", this, &MainWindow::openGlowSettings);
     viewMenu->addAction("Toggle overdub", this, &MainWindow::toggleOverdub);
     auto *scaleMenu = viewMenu->addMenu("Scale highlight");
     scaleMenu->addAction("No scale", this, [this]{ onScaleChanged(""); });
@@ -984,12 +1032,15 @@ void MainWindow::playUserNote(int note, int velocity, uint8_t scanCode)
 {
     if (note < 0 || note > 127)
         return;
-    if (m_userNotes.contains(note))
-        m_audio->noteOff(note);
+    if (m_userNotes.contains(note)) {
+        m_audio->noteOff(m_userPlayedNotes.value(note, note));
+        m_userPlayedNotes.remove(note);
+    }
 
     m_userNotes.insert(note);
     m_userScanCodes.insert(note, scanCode);
     int playNote = std::clamp(note + m_masterOctave*12, 0, 127);
+    m_userPlayedNotes.insert(note, playNote);
     m_audio->noteOn(playNote, std::clamp(velocity, 1, 127));
     if(m_practice && m_practice->active()) m_practice->onUserNoteOn(note, velocity);
 
@@ -1001,9 +1052,9 @@ void MainWindow::playUserNote(int note, int velocity, uint8_t scanCode)
 
 void MainWindow::releaseUserNote(int note)
 {
-    int playNote = std::clamp(note + m_masterOctave*12, 0, 127);
     if (!m_userNotes.contains(note))
         return;
+    const int playNote = m_userPlayedNotes.take(note); // use pitch actually played
     m_userNotes.remove(note);
     const uint8_t scanCode = m_userScanCodes.take(note);
     m_audio->noteOff(playNote);
@@ -1431,6 +1482,10 @@ void MainWindow::applyOptions()
         m_audio->stop();
     m_audio->setDeviceName(m_options.deviceName);
     m_audio->setBufferDuration(std::clamp(m_options.bufferMs, 30, 500));
+    {
+        const int savedProfile = QSettings().value("options/latencyProfile", 1).toInt();
+        applyLatencyProfile(std::clamp(savedProfile, 0, 2));
+    }
     if (!m_audio->isRunning()) {
         if (!m_audio->start()) {
             setStatus(QStringLiteral("Audio unavailable: %1 — try Audio > Restart Audio or a higher Delay(ms)")
@@ -1456,6 +1511,8 @@ void MainWindow::applyOptions()
         m_metronomeAction->setChecked(m_metronomeEnabled);
     }
 
+    m_audio->setSynthEnabled(m_options.preset != -2);
+    updateInstrumentAction();
     if (m_options.preset >= 0)
         m_audio->setPreset(m_options.preset);
     m_audio->setProgram(m_audio->program() >= 0 ? m_audio->program() : m_options.program);
@@ -1526,6 +1583,7 @@ void MainWindow::applyOptions()
             }
         }
     }
+    applyGlowSettings();
     m_piano->setEffectsEnabled(m_options.effectsEnabled);
     m_piano->setOuterGlow(m_options.outerGlow);
     m_piano->setFadeOut(m_options.fadeOut);
@@ -1784,7 +1842,7 @@ void MainWindow::loadSettings()
                                          settings.value(QStringLiteral("audio/metronome"), false)).toBool();
     m_options.metronomeBpm = std::clamp(settings.value(QStringLiteral("options/metronomeBpm"),
                                                         settings.value(QStringLiteral("audio/metronomeBpm"), 96)).toInt(), 40, 240);
-    m_options.preset = std::clamp(settings.value(QStringLiteral("options/preset"), 0).toInt(), -1, 3);
+    m_options.preset = std::clamp(settings.value(QStringLiteral("options/preset"), 0).toInt(), -2, 3);
     m_options.program = std::clamp(settings.value(QStringLiteral("options/program"), -1).toInt(), -1, 127);
     m_options.tuning = std::clamp(settings.value(QStringLiteral("options/tuning"), 440.0).toDouble(), 400.0, 480.0);
     m_options.theme = settings.value(QStringLiteral("options/theme"),
@@ -2159,6 +2217,35 @@ void MainWindow::dropEvent(QDropEvent *event)
     QMainWindow::dropEvent(event);
 }
 
+void MainWindow::deactivateInstrument()
+{
+    m_audio->setDrumKit(-1);
+    m_audio->setProgram(-1);
+    m_audio->setSynthEnabled(false);
+    m_options.preset = -2;
+    m_options.program = -1;
+    updateInstrumentAction();
+    saveSettings();
+    setStatus(QStringLiteral("Built-in instrument deactivated — external plugins only"));
+}
+
+void MainWindow::updateInstrumentAction()
+{
+    if (!m_audio)
+        return;
+    if (!m_audio->synthEnabled()) {
+        if (m_instrumentAction)
+            m_instrumentAction->setText(QStringLiteral("Instrument: off (external only)…"));
+        return;
+    }
+    if (m_audio->program() >= 0) {
+        if (m_instrumentAction)
+            m_instrumentAction->setText(QStringLiteral("Instrument: GM %1…").arg(m_audio->program()));
+    } else if (m_instrumentAction) {
+        m_instrumentAction->setText(QStringLiteral("Instrument…"));
+    }
+}
+
 void MainWindow::chooseProgram()
 {
     InstrumentDialog dialog(m_audio->program(),
@@ -2180,18 +2267,27 @@ void MainWindow::chooseProgram()
 
     if (dialog.exec() != QDialog::Accepted)
         return;
+    if (dialog.clearRequested()) {
+        deactivateInstrument();
+        return;
+    }
 
+    m_audio->setSynthEnabled(true); // selecting a sound re-enables the built-in synth
+    m_options.preset = -1;          // GM program / drum kit selected
+    m_options.program = -1;
     if(dialog.isDrumSelection()){
         int kit=dialog.selectedDrumKit();
         m_audio->setDrumKit(kit); m_audio->noteOn(36,110); m_audio->noteOn(38,110); m_audio->noteOn(42,100); QTimer::singleShot(500,this,[this]{ m_audio->noteOff(36); m_audio->noteOff(38); m_audio->noteOff(42); });
+        updateInstrumentAction();
         setStatus(QString("Drum kit: "+dialog.selectedName())); return;
     }
     const int program = dialog.selectedProgram();
     if (program < 0) { setStatus("Select an instrument"); return; }
     m_audio->setDrumKit(-1);
     m_audio->setProgram(program);
-    if (m_instrumentAction)
-        m_instrumentAction->setText(QStringLiteral("Instrument: %1…").arg(dialog.selectedName()));
+    m_options.program = program;
+    saveSettings();
+    updateInstrumentAction();
     setStatus(QStringLiteral("Instrument: %1").arg(dialog.selectedName()));
 }
 
@@ -2220,6 +2316,18 @@ void MainWindow::rebuildPluginsMenu()
         m_pluginsMenu = menuBar()->addMenu(QStringLiteral("Plugins"));
     }
     m_pluginsMenu->clear();
+
+    // Explicit "off" for external plugins — same idea as Instrument > off.
+    auto *noneAction = m_pluginsMenu->addAction(QStringLiteral("No external plugin (off)"));
+    noneAction->setCheckable(true);
+    noneAction->setChecked(!m_vst3 || !m_vst3->isLoaded() || !m_vst3->isActive());
+    noneAction->setToolTip(QStringLiteral("Deactivate and unload the VST3 so only the built-in instrument sounds"));
+    connect(noneAction, &QAction::triggered, this, [this] {
+        if (m_vst3) m_vst3->unload();
+        rebuildPluginsMenu();
+        setStatus(QStringLiteral("External plugin off — built-in instrument only"));
+    });
+    m_pluginsMenu->addSeparator();
 
     const QVector<plugins::PluginInfo> found = plugins::scan(m_options.pluginDirectories);
 
@@ -2282,13 +2390,13 @@ void MainWindow::rebuildPluginsMenu()
         // One-tap deactivate/unload for the currently loaded VST3
         if (m_vst3 && m_vst3->isLoaded() && m_vst3->isActive()) {
             m_pluginsMenu->addSeparator();
-            auto *disableAll = m_pluginsMenu->addAction(QStringLiteral("Deactivate loaded VST3 (piano only)"));
+            auto *disableAll = m_pluginsMenu->addAction(QStringLiteral("Turn off external plugin (built-in only)"));
             connect(disableAll, &QAction::triggered, this, [this] {
                 m_vst3->setActive(false);
                 rebuildPluginsMenu();
                 setStatus(QStringLiteral("VST3 deactivated — piano only"));
             });
-            auto *unloadAll = m_pluginsMenu->addAction(QStringLiteral("Unload VST3 completely"));
+            auto *unloadAll = m_pluginsMenu->addAction(QStringLiteral("Remove external plugin from session"));
             connect(unloadAll, &QAction::triggered, this, [this] {
                 m_vst3->unload();
                 rebuildPluginsMenu();
@@ -2435,9 +2543,92 @@ void MainWindow::openMidiLearn(){
     auto *btns=new QDialogButtonBox(QDialogButtonBox::Close); connect(btns,&QDialogButtonBox::rejected,&d,&QDialog::reject); lay->addWidget(btns);
     d.exec();
 }
+void MainWindow::applyGlowSettings()
+{
+    if (!m_glow) return;
+    QSettings s;
+    const bool enabled = s.value("glow/enabled", false).toBool();
+    const int mode = s.value("glow/mode", 1).toInt();
+    m_glow->setIntensity(s.value("glow/intensity", 70).toInt());
+    m_glow->setThickness(s.value("glow/thickness", 8).toInt());
+    m_glow->setSpeed(s.value("glow/speed", 55).toInt());
+    m_glow->setMode(!enabled ? WindowGlow::Off : static_cast<WindowGlow::Mode>(std::clamp(mode, 0, 8)));
+    if (m_glowToggle) {
+        QSignalBlocker blocker(m_glowToggle);
+        m_glowToggle->setChecked(enabled);
+    }
+    if (m_glowGroup) {
+        for (QAction *act : m_glowGroup->actions()) {
+            if (act->data().toInt() == mode) {
+                QSignalBlocker blocker(act);
+                act->setChecked(true);
+            }
+        }
+    }
+}
+
+void MainWindow::openGlowSettings()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Window glow settings"));
+    auto *lay = new QVBoxLayout(&dlg);
+    QSettings s;
+    auto mkSlider = [&](const QString &label, int value, int min, int max, const QString &key) {
+        auto *row = new QHBoxLayout;
+        auto *lab = new QLabel(label);
+        auto *slider = new QSlider(Qt::Horizontal);
+        slider->setRange(min, max);
+        slider->setValue(value);
+        auto *readout = new QLabel(QString::number(value));
+        readout->setFixedWidth(36);
+        connect(slider, &QSlider::valueChanged, readout, [readout](int v){ readout->setText(QString::number(v)); });
+        row->addWidget(lab); row->addWidget(slider, 1); row->addWidget(readout);
+        lay->addLayout(row);
+        return QPair<QSlider*, QString>{slider, key};
+    };
+    auto a = mkSlider("Intensity", s.value("glow/intensity", 70).toInt(), 0, 100, "glow/intensity");
+    auto b = mkSlider("Thickness", s.value("glow/thickness", 8).toInt(), 2, 40, "glow/thickness");
+    auto c = mkSlider("Speed", s.value("glow/speed", 55).toInt(), 0, 100, "glow/speed");
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(buttons);
+    if (dlg.exec() == QDialog::Accepted) {
+        s.setValue(a.second, a.first->value());
+        s.setValue(b.second, b.first->value());
+        s.setValue(c.second, c.first->value());
+        applyGlowSettings();
+    }
+}
+
+void MainWindow::applyLatencyProfile(int index)
+{
+    const auto profile = static_cast<audio::AudioEngine::LatencyProfile>(index);
+    // setLatencyProfile can call start() (device buffer change) — keep state consistent
+    m_audio->setLatencyProfile(profile);
+    m_options.bufferMs = m_audio->bufferDuration();
+    QSettings().setValue("options/latencyProfile", index);
+    if (m_latencyGroup) {
+        for (QAction *act : m_latencyGroup->actions())
+            if (act->data().toInt() == index) {
+                QSignalBlocker blocker(act);
+                act->setChecked(true);
+            }
+    }
+    setStatus(QStringLiteral("Response: %1 — keyboard latency %2 ms")
+              .arg(audio::AudioEngine::latencyProfileName(profile))
+              .arg(m_audio->bufferDuration()));
+}
+
+void MainWindow::cycleLatencyProfile()
+{
+    const int next = (static_cast<int>(m_audio->latencyProfile()) + 1) % 3;
+    applyLatencyProfile(next);
+}
+
 void MainWindow::openLatency(){
     LatencyDialog d(m_audio->bufferDuration(), this);
-    if(d.exec()==QDialog::Accepted){ m_audio->setBufferDuration(d.latencyMs()); setStatus(QString("Latency %1 ms").arg(d.latencyMs())); }
+    if(d.exec()==QDialog::Accepted){ m_audio->setLatencyProfile(audio::AudioEngine::LatencyProfile::Custom); m_audio->setBufferDuration(d.latencyMs()); setStatus(QString("Latency %1 ms (custom)").arg(d.latencyMs())); }
 }
 void MainWindow::exportTheme(){
     QString path=QFileDialog::getSaveFileName(this,"Export theme","","JSON (*.json)");
@@ -2485,7 +2676,7 @@ void MainWindow::loadSoundFont(){
 void MainWindow::checkUpdates(){ m_update->checkForUpdates(); }
 void MainWindow::toggleOverdub(){ m_overdub=!m_overdub; setStatus(m_overdub?"Overdub ON":"Overdub OFF"); }
 void MainWindow::toggleFingering(){ m_showFingering=!m_showFingering; m_piano->setShowFingering(m_showFingering); setStatus(m_showFingering?"Fingering hints on":"Fingering hints off"); }
-void MainWindow::onMasterOctaveChanged(int oct){ m_masterOctave=oct; setStatus(QString("Master octave %1").arg(oct)); }
+void MainWindow::onMasterOctaveChanged(int oct){ releaseAllUserNotes(); m_masterOctave=oct; setStatus(QString("Master octave %1").arg(oct)); }
 void MainWindow::onScaleChanged(const QString &name){
     if(name.isEmpty() || name=="No scale"){ m_scaleId.clear(); m_piano->setScaleHighlight({}); return; }
     QString id = name.contains("minor")?"a_minor": name.contains("pent")?"pent": name.contains("blues")?"blues": name.contains("dorian")?"dorian": name.contains("mixolyd")?"mixolyd": name.contains("lydian")?"lydian":"c_major";

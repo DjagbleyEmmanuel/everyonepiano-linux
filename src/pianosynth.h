@@ -40,6 +40,8 @@ public:
     // instead of the coarse Preset enum.  Pass -1 to go back to presets.
     void setProgram(int program);
     int program() const { return m_program; }
+    // GM family (0..15) of the current program, -1 when a preset is active.
+    int gmFamily() const { return m_program < 0 ? -1 : m_program / 8; }
 
     // Live tone shaping, applied to notes struck from now on (and to the
     // reverb/echo bus immediately).  All values are plain multipliers so the
@@ -131,6 +133,14 @@ private:
         float drumDecay = 0;
         float pitchBendCents = 0;
         float vibratoPhase = 0;
+        // Per-instrument synthesis engine (see WaveEngine), filter + FM state
+        int waveEngine = 0;
+        float filterCoeff = 0.0f;   // one-pole low-pass, 0..1
+        float filterState = 0.0f;
+        float filterSweep = 0.0f;   // per-sample coefficient delta
+        float fmRatio = 2.0f;
+        float fmDepth = 0.0f;
+        float noiseMix = 0.0f;
     };
 
     int allocateVoice(int note);
@@ -139,6 +149,7 @@ private:
     float noise(Voice &voice) const;
     static float softClip(float value);
     static const float *sineTable();
+    static float lookupWave(float phase, int engine, const Voice &voice);
 
     int m_sampleRate;
     float m_volume = 0.85f;
